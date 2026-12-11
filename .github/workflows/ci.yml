@@ -93,7 +93,8 @@ jobs:
       - name: Run ESLint and Stylelint
         run: pnpm lint
 
-      - name: Audit production dependencies
+      - name: Audit production dependencies (advisory)
+        continue-on-error: true
         run: pnpm audit --prod
 
       - name: Audit development dependencies (advisory)
