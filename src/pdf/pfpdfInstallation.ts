@@ -1,0 +1,62 @@
+import * as fs from "node:fs/promises";
+import { createHash } from "node:crypto";
+import * as path from "node:path";
+import { isLocalAbsolutePath } from "./pfpdfRunner";
+
+// Fingerprints of the complete npm cmd-shim 8 and pnpm 12.23 shell programs.
+// The install-specific launcher and quoted dependency paths vary between installs.
+const knownShims = new Set([
+	"799b950d0749ce1689c516676b0cf6fa8e89322b2915fc8a00b58fed1b3835c4", // npm .cmd
+	"661d8849866a3cb749aa4c2054fb42e585b9ac75d35edf608e22111695b706c3", // npm sh
+	"7945f7be4e9f0075bf6db95ffa011dd0e22b8fb71ab7836d041f9130519af643", // pnpm .cmd
+	"bcebef9957925436e23cb3c1bbc81c291f7e890673bf67be6b1ffaf51c3a066b", // pnpm sh
+]);
+
+function generatedShim(shim: string, target: string): boolean {
+	if (!/^[\p{L}\p{M}\p{N}_@./\\ +-]+$/u.test(target)) return false;
+	const program = shim.replace(/\r\n/g, "\n").trimEnd().replaceAll(target, "<launcher>")
+		.replace(/^( {2}@SET "NODE_PATH=)[^"%\r\n]+(?:;%NODE_PATH%)?"$/gm, '$1<paths>"')
+		.replace(/^( {2}new_node_path=)'[^'\r\n]*'$/gm, "$1'<paths>'")
+		.replace(/^# cmd-shim-target=[^\r\n]*$/gm, "# cmd-shim-target=<launcher>");
+	return knownShims.has(createHash("sha256").update(program).digest("hex"));
+}
+
+/** Inspect an installed entry point or npm/pnpm shim without invoking it. */
+export async function readPfpdfInstallation(executable: string, files?: Set<string>) {
+	if (!isLocalAbsolutePath(executable)) return;
+	files?.add(executable);
+	let launcher = await fs.realpath(executable);
+	if (!isLocalAbsolutePath(launcher)) return;
+	let forwarded = true;
+	let shimDirectory: string | undefined;
+	if (!/[/\\]dist[/\\](?:launcher|cli)\.js$/.test(launcher)) {
+		if (!/^pfpdf(?:\.(?:cmd|bat|ps1))?$/i.test(path.basename(launcher))) return;
+		const file = await fs.stat(launcher);
+		if (!file.isFile() || file.size > 64 * 1024) return;
+		const shim = await fs.readFile(launcher, "utf8");
+		const relative = shim.match(/(?:%~dp0|%dp0%|\$\{?basedir(?:_abs|_win)?\}?["']?)[/\\]["']?([^"'\r\n]*?[/\\]pfpdf[/\\]dist[/\\](?:launcher|cli)\.js)/i);
+		if (!relative) return;
+		forwarded = generatedShim(shim, relative[1]);
+		const local = /\.(?:cmd|bat)$/i.test(launcher) ? relative[1].replace(/\\/g, "/") : relative[1];
+		shimDirectory = path.dirname(launcher);
+		const target = path.resolve(shimDirectory, local);
+		if (!isLocalAbsolutePath(target)) return;
+		launcher = await fs.realpath(target);
+		if (!isLocalAbsolutePath(launcher)) return;
+	}
+	files?.add(launcher);
+	const directory = path.dirname(path.dirname(launcher));
+	const manifest = path.join(directory, "package.json");
+	files?.add(manifest);
+	const canonical = await fs.realpath(manifest);
+	if (!isLocalAbsolutePath(canonical)) return;
+	const pkg: unknown = JSON.parse(await fs.readFile(canonical, "utf8"));
+	if (!pkg || typeof pkg !== "object" || !("name" in pkg) || pkg.name !== "@pfnet-research/pfpdf") return;
+	if (!("bin" in pkg) || !pkg.bin || typeof pkg.bin !== "object" || !("pfpdf" in pkg.bin)) return;
+	if (typeof pkg.bin.pfpdf !== "string" || !pkg.bin.pfpdf) return;
+	return {
+		directory, launcher, shimDirectory,
+		declaredLauncher: forwarded && path.resolve(directory, pkg.bin.pfpdf) === launcher,
+		version: "version" in pkg && typeof pkg.version === "string" ? pkg.version : undefined,
+	};
+}

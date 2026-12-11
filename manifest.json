@@ -1,0 +1,10 @@
+{
+	"id": "pfpdfdian",
+	"name": "pfpdfdian",
+	"version": "0.1.0",
+	"minAppVersion": "1.15.0",
+	"description": "Preview Markdown with HTML, CSS, and scripts as you edit, then build a typeset PDF with pfpdf.",
+	"author": "shamofu",
+	"authorUrl": "https://github.com/shamofu",
+	"isDesktopOnly": true
+}

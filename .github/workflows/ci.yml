@@ -1,0 +1,241 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "[0-9]*.[0-9]*.[0-9]*"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_CANDIDATE: pfpdfdian-dist-ubuntu-latest
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Node.js, pnpm, and dependencies
+        uses: pnpm/setup@v3
+        with:
+          version: "12.23.0"
+          runtime: node@24
+          cache: true
+          require-lockfile: true
+
+      - name: Check TypeScript types
+        run: pnpm typecheck
+
+      - name: Run ESLint and Stylelint
+        if: runner.os == 'Windows'
+        run: pnpm lint
+
+      - name: Build plugin distribution
+        run: pnpm build
+
+      - name: Run Obsidian community plugin checks
+        if: runner.os == 'Linux'
+        uses: obsidianmd/obsidian-workflows@8167caed39664214d82c86fdfa32e06d8d55f61d # v1.2.3
+        with:
+          mode: pr
+          scanner-lint: "true"
+          strict: "true"
+          build: "false"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Audit production dependencies
+        if: runner.os == 'Linux'
+        run: pnpm audit --prod
+
+      - name: Audit development dependencies (advisory)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: pnpm audit --dev
+
+      - name: Run unit and integration tests
+        run: pnpm test
+
+      - name: Upload plugin distribution
+        uses: actions/upload-artifact@v7
+        with:
+          name: pfpdfdian-dist-${{ matrix.os }}
+          path: dist/
+          retention-days: 7
+
+  e2e:
+    name: E2E (Obsidian ${{ matrix.obsidian }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - obsidian: "1.15.0"
+            installer_sha256: b0f60c75a12f96d54cb16b9fc32919966f2ebf029d9af75d67a19ba6555e1da0
+            archive_sha256: 011c70f176e44f0b215597cf0d420bae424be73583f2cb0205d3e63a26a0aa40
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      OBSIDIAN_VERSION: ${{ matrix.obsidian }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Node.js, pnpm, and dependencies
+        uses: pnpm/setup@v3
+        with:
+          version: "12.23.0"
+          runtime: node@24
+          cache: true
+          require-lockfile: true
+
+      - name: Download release candidate
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.RELEASE_CANDIDATE }}
+          path: dist/
+
+      - name: Restore Obsidian download cache
+        id: obsidian
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            .cache/obsidian/${{ matrix.obsidian }}/*.exe
+            .cache/obsidian/${{ matrix.obsidian }}/*.asar.gz
+          key: obsidian-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.obsidian }}-${{ matrix.installer_sha256 }}-${{ matrix.archive_sha256 }}
+
+      - name: Prepare Obsidian for E2E tests
+        env:
+          INSTALLER_SHA256: ${{ matrix.installer_sha256 }}
+          ARCHIVE_SHA256: ${{ matrix.archive_sha256 }}
+        run: ./scripts/e2e/prepare-obsidian.ps1 -Version $env:OBSIDIAN_VERSION -InstallerSha256 $env:INSTALLER_SHA256 -ArchiveSha256 $env:ARCHIVE_SHA256
+
+      - name: Run Obsidian E2E tests
+        run: pnpm test:e2e
+
+      - name: Upload E2E diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pfpdfdian-e2e-results-${{ matrix.obsidian }}-${{ github.sha }}
+          path: .test-runtime/results/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Save Obsidian download cache
+        if: success() && steps.obsidian.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            .cache/obsidian/${{ matrix.obsidian }}/*.exe
+            .cache/obsidian/${{ matrix.obsidian }}/*.asar.gz
+          key: ${{ steps.obsidian.outputs.cache-primary-key }}
+
+  reproduce:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install Node.js, pnpm, and dependencies
+        uses: pnpm/setup@v3
+        with:
+          version: "12.23.0"
+          runtime: node@24
+          require-lockfile: true
+
+      - name: Rebuild plugin distribution from tag
+        run: pnpm build
+
+      - name: Validate release tag and metadata
+        run: node scripts/validate-release.mjs "$GITHUB_REF_NAME"
+
+      - name: Download release candidate
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.RELEASE_CANDIDATE }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Compare release candidate with clean build
+        run: |
+          (cd dist && sha256sum main.js manifest.json styles.css) > "$RUNNER_TEMP/rebuilt.sha256"
+          (cd "$RUNNER_TEMP/candidate" && sha256sum --check "$RUNNER_TEMP/rebuilt.sha256")
+
+  release:
+    needs: [reproduce, e2e]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Download release candidate
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.RELEASE_CANDIDATE }}
+          path: dist
+
+      - name: Attest release files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            dist/main.js
+            dist/manifest.json
+            dist/styles.css
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/main.js dist/manifest.json dist/styles.css \
+            --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+
+  verify-published:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Download release candidate
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.RELEASE_CANDIDATE }}
+          path: candidate
+
+      - name: Verify published file checksums and attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir published
+          (cd candidate && sha256sum main.js manifest.json styles.css) > "$RUNNER_TEMP/tested.sha256"
+          cd published
+          sha256sum --check "$RUNNER_TEMP/tested.sha256"
+          for file in main.js manifest.json styles.css; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF"
+          done

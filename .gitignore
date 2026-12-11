@@ -1,0 +1,10 @@
+node_modules/
+dist/
+main.js
+*.js.map
+coverage/
+.vitest/
+.DS_Store
+Thumbs.db
+.test-runtime/
+.cache/

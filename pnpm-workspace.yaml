@@ -1,0 +1,17 @@
+allowBuilds:
+  esbuild: true
+
+# pfpdf is tested with pnpm; its published npm overrides do not apply here.
+overrides:
+  '@vivliostyle/cli>dompurify': ^3.5.0
+  '@vivliostyle/cli>fast-xml-parser': ^5.12.1
+  '@vivliostyle/cli>puppeteer-core': 25.13.0
+  'press-ready>@types/shelljs': 0.10.0
+  'press-ready>shelljs': 0.10.0
+  'press-ready>uuid': 11.1.1
+  'remark-parse>trim': 0.0.3
+  'refractor>prismjs': 1.30.0
+  'glob@>=9.0.0 <14.0.6': ^14.0.6
+  'minimatch@>=7.0.0 <11.0.8': ^11.0.8
+  'katex@<0.18.2': ^0.18.2
+  'valibot@<1.4.2': ^1.4.2
