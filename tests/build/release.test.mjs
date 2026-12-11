@@ -72,47 +72,75 @@ describe("Obsidian release validation", () => {
 
 describe("CI release gates", () => {
 	const { jobs } = parse(readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"));
-	const actionStep = (job, action) => jobs[job].steps.find(step => step.uses?.startsWith(action + "@"));
+	const release = parse(readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8"));
+	const actionStep = (job, action) => job.steps.find(step => step.uses?.startsWith(action + "@"));
 
-	it("runs the desktop E2E suite on the minimum version declared by the plugin", () => {
+	it("runs unit and desktop tests on Ubuntu and Windows, including the minimum Obsidian version on each", () => {
 		const plugin = JSON.parse(readFileSync(new URL("../../manifest.json", import.meta.url), "utf8"));
-		expect(jobs.e2e.strategy.matrix.include).toContainEqual(
-			expect.objectContaining({ obsidian: plugin.minAppVersion }),
-		);
-	});
-
-	it("lets quality, desktop E2E and tag reproduction start once the Linux candidate passes", () => {
-		expect(jobs["linux-candidate"].needs).toBeUndefined();
-		expect(jobs["windows-test"].needs).toBeUndefined();
-		for (const name of ["quality", "e2e", "reproduce"]) {
-			expect([jobs[name].needs].flat(), name).toEqual(["linux-candidate"]);
+		for (const job of [jobs.unit, jobs.e2e]) {
+			expect(job.strategy["fail-fast"]).toBe(false);
+			expect(job["runs-on"]).toBe("${{ matrix.runner }}");
+			for (const [os, runner] of [["Ubuntu", /^ubuntu-/], ["Windows", /^windows-/]]) {
+				const expected = { os, runner: expect.stringMatching(runner) };
+				if (job === jobs.e2e) expected.obsidian = plugin.minAppVersion;
+				expect(job.strategy.matrix.include).toContainEqual(expect.objectContaining(expected));
+			}
 		}
-		expect(jobs.reproduce.if).toBe("github.ref_type == 'tag'");
 	});
 
-	it("publishes only tag pushes after all required jobs succeed", () => {
-		const gates = ["windows-test", "quality", "e2e", "reproduce"];
-		expect(new Set(jobs.release.needs)).toEqual(new Set(gates));
-		expect(jobs.release.if).toBe("github.event_name == 'push' && github.ref_type == 'tag'");
-		for (const name of ["linux-candidate", ...gates]) {
+	it("starts unit tests, E2E and quality checks as soon as the distribution is built", () => {
+		expect(jobs.build.needs).toBeUndefined();
+		for (const name of ["unit", "e2e", "quality"]) {
+			expect([jobs[name].needs].flat(), name).toEqual(["build"]);
+		}
+	});
+
+	it("requires the desktop test command on both runners and retains diagnostics for each", () => {
+		const testSteps = jobs.e2e.steps.filter(step => step.run?.includes("pnpm test:e2e"));
+		for (const os of ["Linux", "Windows"]) {
+			const steps = testSteps.filter(step => !step.if || step.if === `runner.os == '${os}'`);
+			expect(steps, os).toHaveLength(1);
+			expect(steps[0]["continue-on-error"] ?? false).toBe(false);
+		}
+		const diagnostics = actionStep(jobs.e2e, "actions/upload-artifact");
+		expect(diagnostics.with.name).toContain("${{ matrix.os }}");
+		expect(diagnostics.with.name).toContain("${{ matrix.obsidian }}");
+	});
+
+	it("requires every matrix leg and quality checks before calling the release workflow on a tag", () => {
+		expect(jobs.release.uses).toBe("./.github/workflows/release.yml");
+		expect(new Set(jobs.release.needs)).toEqual(new Set(["unit", "e2e", "quality"]));
+		expect(jobs.release.if).toBe("github.ref_type == 'tag'");
+		for (const name of ["build", "unit", "e2e", "quality"]) {
 			expect(jobs[name]["continue-on-error"] ?? false, name).toBe(false);
 		}
-		expect([jobs["verify-published"].needs].flat()).toEqual(["release"]);
+	});
+
+	it("publishes only tag pushes after a successful rebuild and verifies the published files", () => {
+		expect(Object.keys(release.on)).toEqual(["workflow_call"]);
+		expect([release.jobs.publish.needs].flat()).toEqual(["reproduce"]);
+		expect(release.jobs.reproduce["continue-on-error"] ?? false).toBe(false);
+		expect(release.jobs.publish.if).toBe("github.event_name == 'push' && github.ref_type == 'tag'");
+		expect([release.jobs.verify.needs].flat()).toEqual(["publish"]);
 	});
 
 	it("scans, tests and publishes the artifact uploaded by the Linux build", () => {
-		const upload = actionStep("linux-candidate", "actions/upload-artifact");
+		const upload = actionStep(jobs.build, "actions/upload-artifact");
 		expect(upload?.with.name).toBeTruthy();
-		for (const name of ["quality", "e2e", "reproduce", "release", "verify-published"]) {
-			const download = actionStep(name, "actions/download-artifact");
-			expect(download?.with.name, name).toBe(upload.with.name);
+		for (const job of [jobs.unit, jobs.quality, jobs.e2e]) {
+			expect(actionStep(job, "actions/download-artifact")?.with.name).toBe(upload.with.name);
+		}
+		expect(jobs.release.with["candidate-name"]).toBe(upload.with.name);
+		expect(release.on.workflow_call.inputs["candidate-name"].required).toBe(true);
+		for (const job of [release.jobs.reproduce, release.jobs.publish, release.jobs.verify]) {
+			expect(actionStep(job, "actions/download-artifact")?.with.name).toBe("${{ inputs.candidate-name }}");
 		}
 	});
 
 	it("runs the strict Obsidian scanner after downloading the candidate to dist", () => {
 		const { steps } = jobs.quality;
-		const download = actionStep("quality", "actions/download-artifact");
-		const scanner = actionStep("quality", "obsidianmd/obsidian-workflows");
+		const download = actionStep(jobs.quality, "actions/download-artifact");
+		const scanner = actionStep(jobs.quality, "obsidianmd/obsidian-workflows");
 		expect(download?.with.path).toMatch(/^dist\/?$/);
 		expect(steps.indexOf(scanner)).toBeGreaterThan(steps.indexOf(download));
 		expect(scanner.with).toMatchObject({ mode: "pr", build: "false", "scanner-lint": "true", strict: "true" });

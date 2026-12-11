@@ -36,6 +36,10 @@ export async function startOfflineProxy() {
 
 export function installedBrowserPath() {
 	if (process.env.PFPDF_BROWSER_PATH) return process.env.PFPDF_BROWSER_PATH;
+	if (process.platform === "linux") {
+		const installed = ["/usr/bin/google-chrome-stable", "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find(existsSync);
+		if (installed) return installed;
+	}
 	for (const programFiles of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].filter(Boolean)) {
 		for (const executable of ["Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"]) {
 			const candidate = join(programFiles, executable);

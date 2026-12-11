@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { realpathSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join, win32 } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 async function windowShowing(page, locator) {
@@ -81,8 +82,12 @@ export async function checkBrowserPicker(page, root, browserPath) {
 		await windowShowing(page, p => p.locator(".notice").filter({ hasText: /choose Find installed browsers/i }).first());
 		const picker = await openPicker(page, row);
 		const paths = await picker.locator(".pfpdfdian-browser-candidate small").allTextContents();
-		const normalize = path => win32.normalize(path).toLowerCase();
-		const listed = paths.find(path => normalize(path) === normalize(browserPath));
+		const canonical = path => {
+			const resolved = realpathSync.native(path);
+			return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+		};
+		const expectedPath = canonical(browserPath);
+		const listed = paths.find(path => canonical(path) === expectedPath);
 		assert.ok(listed || process.env.PFPDF_BROWSER_PATH, "Expected the installed system browser in the picker: " + browserPath);
 		const choice = listed ?? paths[0];
 		saved = listed ?? browserPath;
@@ -150,13 +155,14 @@ export async function checkSavedBrowser(page, browserPath) {
 	}
 }
 
-export async function checkJapaneseBrowserPicker(page, localAppData, root) {
-	const cache = join(localAppData, "vivliostyle", "browsers", "chrome");
+export async function checkJapaneseBrowserPicker(page, browserCache, root) {
 	// This executable-shaped fixture exercises discovery and persistence. It is
 	// never launched. The offline build test exercises an actual browser.
-	const fixture = join(cache, "win64-157.0.8103.78", "chrome-win64", "chrome.exe");
+	const fixture = join(browserCache, "chrome", process.platform === "linux"
+		? "linux-157.0.8103.78/chrome-linux64/chrome"
+		: "win64-157.0.8103.78/chrome-win64/chrome.exe");
 	await mkdir(dirname(fixture), { recursive: true });
-	await writeFile(fixture, "");
+	await writeFile(fixture, "", { mode: 0o755 });
 	const command = `"${process.execPath}" "${join(root, "node_modules/@pfnet-research/pfpdf/dist/launcher.js")}"`;
 	await page.evaluate(async command => {
 		const plugin = globalThis.app.plugins.plugins.pfpdfdian;

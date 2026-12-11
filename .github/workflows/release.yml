@@ -1,0 +1,101 @@
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      candidate-name:
+        description: Artifact containing the tested plugin distribution from this run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    name: Reproduce distribution
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install Node.js, pnpm, and dependencies
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3
+        with:
+          runtime: node@24
+          require-lockfile: true
+
+      - name: Rebuild plugin distribution from tag
+        run: pnpm build
+
+      - name: Validate release tag and metadata
+        run: node scripts/validate-release.mjs "$GITHUB_REF_NAME"
+
+      - name: Download release candidate
+        uses: &download-artifact actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ inputs.candidate-name }}
+          path: ${{ runner.temp }}/candidate
+
+      - name: Compare release candidate with clean build
+        run: |
+          (cd dist && sha256sum main.js manifest.json styles.css) > "$RUNNER_TEMP/rebuilt.sha256"
+          (cd "$RUNNER_TEMP/candidate" && sha256sum --check "$RUNNER_TEMP/rebuilt.sha256")
+
+  publish:
+    name: Attest and publish
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: reproduce
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Download release candidate
+        uses: *download-artifact
+        with:
+          name: ${{ inputs.candidate-name }}
+          path: dist
+
+      - name: Attest release files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: |
+            dist/main.js
+            dist/manifest.json
+            dist/styles.css
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/main.js dist/manifest.json dist/styles.css \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+
+  verify:
+    name: Verify published files
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Download release candidate
+        uses: *download-artifact
+        with:
+          name: ${{ inputs.candidate-name }}
+          path: candidate
+
+      - name: Verify published file checksums and attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir published
+          (cd candidate && sha256sum main.js manifest.json styles.css) > "$RUNNER_TEMP/tested.sha256"
+          cd published
+          sha256sum --check "$RUNNER_TEMP/tested.sha256"
+          for file in main.js manifest.json styles.css; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF"
+          done

@@ -76,11 +76,19 @@ async function stopApplication(child, browser) {
 		).catch(() => {});
 	}
 	if (child.exitCode === null && child.signalCode === null) {
-		// Kill only the process tree created by this invocation, never other Obsidian windows.
-		await execute("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-			windowsHide: true,
-			timeout: 10_000,
-		}).catch(() => {});
+		if (process.platform === "linux") {
+			// startApplication gives this Obsidian instance its own process group.
+			try {
+				process.kill(-child.pid, "SIGKILL");
+			} catch (error) {
+				if (error.code !== "ESRCH") throw error;
+			}
+		} else {
+			await execute("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+				windowsHide: true,
+				timeout: 10_000,
+			}).catch(() => {});
+		}
 	}
 	await browser?.close().catch(() => {});
 }
@@ -231,10 +239,8 @@ async function assertDrawerBodyClearOfStatusBar(previewRoot, contextLabel) {
 
 export async function runCiE2e(printReference, benchmarkBundle) {
 	const resultsDir = join(root, ".test-runtime", benchmarkBundle ? "pagination-benchmark-results" : printReference ? "print-geometry-results" : "results");
-	if (process.platform !== "win32" || process.arch !== "x64") {
-		throw new Error(
-			"The Obsidian E2E runner requires Windows x64 (win32/x64).",
-		);
+	if (!["win32", "linux"].includes(process.platform) || process.arch !== "x64") {
+		throw new Error("The Obsidian E2E runner requires Windows x64 or Linux x64.");
 	}
 
 	await mkdir(resultsDir, { recursive: true });
@@ -259,7 +265,8 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 	}
 
 	const runtime = join(root, ".test-runtime", "runs", randomUUID());
-	const localAppData = join(runtime, "local-app-data");
+	const cacheRoot = join(runtime, "browser-cache");
+	const browserCache = join(cacheRoot, "vivliostyle", "browsers");
 	const rendererLog = [];
 	const pageErrors = [];
 	const checks = {};
@@ -298,8 +305,13 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 				"--window-size=1280,960",
 			],
 			{
+				detached: process.platform === "linux",
 				windowsHide: false, stdio: ["ignore", "pipe", "pipe"],
-				env: { ...process.env, LOCALAPPDATA: localAppData, HTTP_PROXY: offlineProxy.url,
+				env: { ...process.env,
+					...(process.platform === "linux"
+						? { XDG_CACHE_HOME: cacheRoot, http_proxy: offlineProxy.url, https_proxy: offlineProxy.url, no_proxy: "127.0.0.1,localhost" }
+						: { LOCALAPPDATA: cacheRoot }),
+					HTTP_PROXY: offlineProxy.url,
 					HTTPS_PROXY: offlineProxy.url, NO_PROXY: "127.0.0.1,localhost", NOPROXY: "127.0.0.1,localhost" },
 			},
 		);
@@ -372,7 +384,7 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 		// The English suite uses English selectors even on a Japanese desktop.
 		if (await page.evaluate(() => localStorage.getItem("language") !== "en")) {
 			await page.evaluate(() => localStorage.setItem("language", "en"));
-			await page.reload();
+			await page.reload({ waitUntil: "commit" });
 		}
 
 		// Obsidian's desktop API reads its app version from this IPC channel.
@@ -1084,14 +1096,13 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 			await checkSavedBrowser(page, selectedBrowser);
 			return "The saved executable reappeared in Settings after a full Obsidian process restart in the same isolated profile.";
 		});
-		await recordCheck("offline-pdf-build-and-export", () => checkOfflinePdf(
-			page, selectedBrowser, join(localAppData, "vivliostyle", "browsers")));
+		await recordCheck("offline-pdf-build-and-export", () => checkOfflinePdf(page, selectedBrowser, browserCache));
 		await recordCheck("live-cli-log", () => checkBuildLog(page, root, runtime, selectedBrowser));
 		await recordCheck("japanese-plugin-interface", async () => {
 			await page.evaluate(() => localStorage.setItem("language", "ja"));
-			await page.reload();
+			await page.reload({ waitUntil: "commit" });
 			await page.waitForFunction(() => Boolean(globalThis.app?.plugins?.plugins?.pfpdfdian));
-			await checkJapaneseBrowserPicker(page, localAppData, root);
+			await checkJapaneseBrowserPicker(page, browserCache, root);
 			await checkJapaneseBuild(page, root, selectedBrowser);
 			return "Opened Japanese settings and disclosure, selected a cached browser with a wrapped, left-aligned path, and built a PDF with the original CLI output.";
 		});

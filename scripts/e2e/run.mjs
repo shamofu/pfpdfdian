@@ -12,6 +12,7 @@ import {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const PLUGIN_ID = "pfpdfdian";
+const defaultInstall = process.platform === "linux" ? "/opt/Obsidian" : join(process.env.LOCALAPPDATA ?? "", "Programs/Obsidian");
 
 async function assertPathAccessible(targetPath, label, envVarName) {
 	try {
@@ -28,13 +29,8 @@ export async function prepareProbe({
 	runtime = join(root, ".test-runtime"),
 	cleanInstall = false,
 	bundleDirectory = distDirectory,
-	executable = process.env.OBSIDIAN_EXECUTABLE ??
-		join(process.env.LOCALAPPDATA ?? "", "Programs/Obsidian/Obsidian.exe"),
-	archive = process.env.OBSIDIAN_ARCHIVE ??
-		join(
-			process.env.LOCALAPPDATA ?? "",
-			"Programs/Obsidian/resources/obsidian.asar",
-		),
+	executable = process.env.OBSIDIAN_EXECUTABLE ?? join(defaultInstall, process.platform === "linux" ? "obsidian" : "Obsidian.exe"),
+	archive = process.env.OBSIDIAN_ARCHIVE ?? join(defaultInstall, "resources", "obsidian.asar"),
 } = {}) {
 	const profile = join(runtime, "profile");
 	const vault = join(runtime, "Pfpdfdian Test Vault");
@@ -59,10 +55,17 @@ export async function prepareProbe({
 	}
 	const installedHashes = await verifyRuntimeFiles(candidateHashes, plugin);
 
-	const archiveName = /^obsidian-\d+\.\d+\.\d+\.asar$/i.test(basename(archive))
-		? basename(archive)
-		: "obsidian-1.15.1.asar";
-	await copyFile(archive, join(profile, archiveName));
+	const archiveName = basename(archive);
+	if (/^obsidian-\d+\.\d+\.\d+\.asar$/i.test(archiveName)) {
+		await copyFile(archive, join(profile, archiveName));
+	} else if (/^\d+\.\d+\.\d+$/.test(process.env.OBSIDIAN_VERSION ?? "")) {
+		await copyFile(archive, join(profile, `obsidian-${process.env.OBSIDIAN_VERSION}.asar`));
+	} else if (process.platform === "win32") {
+		// Refresh the archive name used by existing Windows probe profiles.
+		await copyFile(archive, join(profile, "obsidian-1.15.1.asar"));
+	} else if (resolve(archive) !== resolve(dirname(executable), "resources", "obsidian.asar")) {
+		throw new Error("Set OBSIDIAN_VERSION to the version of the custom Obsidian archive.");
+	}
 
 	const config = {
 		vaults: {

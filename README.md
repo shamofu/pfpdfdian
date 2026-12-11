@@ -114,7 +114,14 @@ For local development, `pnpm dev` rebuilds on changes, `pnpm typecheck` checks T
 
 Run `pnpm lint` to check the plugin source, `package.json`, and `styles.css` against Obsidian's community scanner lint rules. You can also run ESLint with `pnpm lint:js` or Stylelint with `pnpm lint:css`. Errors fail the check. Warnings are advisory.
 
-On Windows, `pnpm probe` opens a disposable test vault and `pnpm test:e2e` runs the automated desktop tests against the built distribution. Both use a separate profile under `.test-runtime/`. The PDF tests use an installed Chrome or Edge under Program Files, or the executable selected by `PFPDF_BROWSER_PATH`. For a custom Obsidian installation, set `OBSIDIAN_EXECUTABLE` and `OBSIDIAN_ARCHIVE` to the desktop executable and its corresponding app archive. Automated test logs and screenshots are written to `.test-runtime/results/`.
+On Windows x64 and Ubuntu x64, `pnpm probe` opens a disposable test vault. After `pnpm build`, run `pnpm test:e2e` to test the distribution in Obsidian Desktop. Both commands use an isolated profile under `.test-runtime/`. The automated suite writes its report, logs and screenshots to `.test-runtime/results/`.
+
+CI downloads the minimum supported Obsidian version from its official GitHub release, verifies the installer and app archive against their pinned SHA-256 hashes, and tests the same plugin distribution on both operating systems.
+
+- On **Windows**, the default Obsidian installation is under `%LOCALAPPDATA%\Programs\Obsidian`. The PDF tests look for Chrome or Edge under Program Files.
+- On **Ubuntu**, install the Obsidian amd64 Debian package and Google Chrome. The default Obsidian executable is `/opt/Obsidian/obsidian`. On a headless machine with Xvfb installed, run `xvfb-run -a --server-args='-screen 0 1600x1200x24' pnpm test:e2e`.
+
+For a custom installation, set `OBSIDIAN_EXECUTABLE` to the executable and `OBSIDIAN_ARCHIVE` to its matching app archive. Set `OBSIDIAN_VERSION` to check the running version. Ubuntu also needs this value for a separate archive whose filename omits the version. To select a specific installed browser for the PDF tests, set `PFPDF_BROWSER_PATH`.
 
 To measure a short and a long folder document on the same desktop, run `node scripts/e2e/ci.mjs --pagination-benchmark` after building. Measurements include chapter switching, first display, editing, scrolling, and page jumps. The runner checks that clean chapter switches collect no source files, trigger no Live layout passes, and paint no PDF canvases. Results are written to `.test-runtime/pagination-benchmark-results/`.
 
