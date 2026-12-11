@@ -95,6 +95,26 @@ describe("browser discovery", () => {
 		expect(result.defaultStatus).toBe(arch && browserLocations({ ...current, arch }).managed ? "missing" : "unknown");
 	});
 
+	it("rejects changes to the installed pnpm shell launcher's environment and arguments", async ({ skip }) => {
+		const bin = path.resolve("node_modules", ".bin");
+		const installed = await fs.readFile(path.join(bin, "pfpdf"), "utf8");
+		const marker = installed.match(/^# cmd-shim-target=(.+)$/m)?.[1];
+		if (!marker) return skip(true, "Requires a pnpm shell launcher");
+		const target = path.relative(bin, path.resolve(bin, marker)).split(path.sep).join("/");
+		await installation();
+		const relocated = installed.replaceAll(target, "../@pfnet-research/pfpdf/dist/launcher.js");
+		const shim = path.join(root, "node_modules", ".bin", "pfpdf");
+		await put(shim, relocated);
+		expect((await readPfpdfInstallation(shim))?.declaredLauncher).toBe(true);
+		for (const changed of [
+			relocated.replace(/\$NODE_PATH"$/m, '$PATH"'),
+			relocated.replace(/ "\$@"$/gm, ' --version "$@"'),
+		]) {
+			await put(shim, changed);
+			expect((await readPfpdfInstallation(shim))?.declaredLauncher).toBe(false);
+		}
+	});
+
 	it("recognizes npm's global shims and rejects wrappers that change their commands or arguments", async () => {
 		await installation();
 		const launcher = path.join(root, "node_modules", "@pfnet-research", "pfpdf", "dist", "launcher.js");

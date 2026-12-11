@@ -20,20 +20,17 @@ env:
   RELEASE_CANDIDATE: pfpdfdian-dist-ubuntu-latest
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  linux-candidate:
+    runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
+      - &checkout
+        name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Install Node.js, pnpm, and dependencies
-        uses: pnpm/setup@v3
+      - &install-dependencies
+        name: Install Node.js, pnpm, and dependencies
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3
         with:
-          version: "12.23.0"
           runtime: node@24
           cache: true
           require-lockfile: true
@@ -41,15 +38,57 @@ jobs:
       - name: Check TypeScript types
         run: pnpm typecheck
 
-      - name: Run ESLint and Stylelint
-        if: runner.os == 'Windows'
-        run: pnpm lint
+      - name: Build plugin distribution
+        run: pnpm build
+
+      - name: Run unit and integration tests
+        run: pnpm test
+
+      - name: Upload release candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.RELEASE_CANDIDATE }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-test:
+    runs-on: windows-latest
+    steps:
+      - *checkout
+      - *install-dependencies
 
       - name: Build plugin distribution
         run: pnpm build
 
+      - name: Run unit and integration tests
+        run: pnpm test
+
+  quality:
+    needs: linux-candidate
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *install-dependencies
+
+      - &download-candidate
+        name: Download release candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ env.RELEASE_CANDIDATE }}
+          path: dist/
+
+      - name: Run ESLint and Stylelint
+        run: pnpm lint
+
+      - name: Audit production dependencies
+        run: pnpm audit --prod
+
+      - name: Audit development dependencies (advisory)
+        continue-on-error: true
+        run: pnpm audit --dev
+
       - name: Run Obsidian community plugin checks
-        if: runner.os == 'Linux'
         uses: obsidianmd/obsidian-workflows@8167caed39664214d82c86fdfa32e06d8d55f61d # v1.2.3
         with:
           mode: pr
@@ -59,28 +98,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-      - name: Audit production dependencies
-        if: runner.os == 'Linux'
-        run: pnpm audit --prod
-
-      - name: Audit development dependencies (advisory)
-        if: runner.os == 'Linux'
-        continue-on-error: true
-        run: pnpm audit --dev
-
-      - name: Run unit and integration tests
-        run: pnpm test
-
-      - name: Upload plugin distribution
-        uses: actions/upload-artifact@v7
-        with:
-          name: pfpdfdian-dist-${{ matrix.os }}
-          path: dist/
-          retention-days: 7
-
   e2e:
     name: E2E (Obsidian ${{ matrix.obsidian }})
-    needs: test
+    needs: linux-candidate
     strategy:
       fail-fast: false
       matrix:
@@ -96,26 +116,13 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Install Node.js, pnpm, and dependencies
-        uses: pnpm/setup@v3
-        with:
-          version: "12.23.0"
-          runtime: node@24
-          cache: true
-          require-lockfile: true
-
-      - name: Download release candidate
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ env.RELEASE_CANDIDATE }}
-          path: dist/
+      - *checkout
+      - *install-dependencies
+      - *download-candidate
 
       - name: Restore Obsidian download cache
         id: obsidian
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .cache/obsidian/${{ matrix.obsidian }}/*.exe
@@ -133,7 +140,7 @@ jobs:
 
       - name: Upload E2E diagnostics
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: pfpdfdian-e2e-results-${{ matrix.obsidian }}-${{ github.sha }}
           path: .test-runtime/results/
@@ -143,7 +150,7 @@ jobs:
 
       - name: Save Obsidian download cache
         if: success() && steps.obsidian.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .cache/obsidian/${{ matrix.obsidian }}/*.exe
@@ -151,17 +158,15 @@ jobs:
           key: ${{ steps.obsidian.outputs.cache-primary-key }}
 
   reproduce:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: test
+    if: github.ref_type == 'tag'
+    needs: linux-candidate
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
+      - *checkout
 
       - name: Install Node.js, pnpm, and dependencies
-        uses: pnpm/setup@v3
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3
         with:
-          version: "12.23.0"
           runtime: node@24
           require-lockfile: true
 
@@ -172,7 +177,7 @@ jobs:
         run: node scripts/validate-release.mjs "$GITHUB_REF_NAME"
 
       - name: Download release candidate
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ env.RELEASE_CANDIDATE }}
           path: ${{ runner.temp }}/candidate
@@ -183,21 +188,16 @@ jobs:
           (cd "$RUNNER_TEMP/candidate" && sha256sum --check "$RUNNER_TEMP/rebuilt.sha256")
 
   release:
-    needs: [reproduce, e2e]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [windows-test, quality, e2e, reproduce]
     runs-on: ubuntu-latest
     permissions:
       contents: write
       attestations: write
       id-token: write
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Download release candidate
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ env.RELEASE_CANDIDATE }}
-          path: dist
+      - *checkout
+      - *download-candidate
 
       - name: Attest release files
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
@@ -223,7 +223,7 @@ jobs:
       attestations: read
     steps:
       - name: Download release candidate
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ env.RELEASE_CANDIDATE }}
           path: candidate

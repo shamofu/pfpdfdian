@@ -9,14 +9,19 @@ const knownShims = new Set([
 	"799b950d0749ce1689c516676b0cf6fa8e89322b2915fc8a00b58fed1b3835c4", // npm .cmd
 	"661d8849866a3cb749aa4c2054fb42e585b9ac75d35edf608e22111695b706c3", // npm sh
 	"7945f7be4e9f0075bf6db95ffa011dd0e22b8fb71ab7836d041f9130519af643", // pnpm .cmd
-	"bcebef9957925436e23cb3c1bbc81c291f7e890673bf67be6b1ffaf51c3a066b", // pnpm sh
+	"bcebef9957925436e23cb3c1bbc81c291f7e890673bf67be6b1ffaf51c3a066b", // pnpm sh generated on Windows
+	"cee3104e218244f0473e26a134231e270785825286c9f717452409d4e0dc3ac5", // pnpm sh generated on Unix
 ]);
+
+// pnpm on Unix repeats the same quoted, shim-relative paths in both branches.
+const unixNodePathExports = /^ {2}export NODE_PATH=("\$basedir_abs"\/'[^'\r\n]+'(?::"\$basedir_abs"\/'[^'\r\n]+')*)\nelse\n {2}export NODE_PATH=\1:"\$NODE_PATH"$/m;
 
 function generatedShim(shim: string, target: string): boolean {
 	if (!/^[\p{L}\p{M}\p{N}_@./\\ +-]+$/u.test(target)) return false;
 	const program = shim.replace(/\r\n/g, "\n").trimEnd().replaceAll(target, "<launcher>")
 		.replace(/^( {2}@SET "NODE_PATH=)[^"%\r\n]+(?:;%NODE_PATH%)?"$/gm, '$1<paths>"')
 		.replace(/^( {2}new_node_path=)'[^'\r\n]*'$/gm, "$1'<paths>'")
+		.replace(unixNodePathExports, (block: string, paths: string) => block.replaceAll(paths, `"$basedir_abs"/'<paths>'`))
 		.replace(/^# cmd-shim-target=[^\r\n]*$/gm, "# cmd-shim-target=<launcher>");
 	return knownShims.has(createHash("sha256").update(program).digest("hex"));
 }
