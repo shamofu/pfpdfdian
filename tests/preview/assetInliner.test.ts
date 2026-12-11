@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
 import { collectDocument } from "../../src/core/collector";
 import {
 	inlinePreviewAssets,
 	type AssetReader,
+	type BinaryDataUriCacheEntry,
 } from "../../src/preview/assetInliner";
 import { compileDocumentToPreview } from "../../src/preview/markdownCompiler";
 
@@ -67,6 +69,50 @@ describe("inlinePreviewAssets", () => {
 		).toBe(true);
 	});
 
+	it("tracks the full contents and presence of body images independently of Live Preview reloads", async () => {
+		const path = "notes/picture.png";
+		const collected = collectDocument([{ path: "notes/doc.md", content: "![Picture](picture.png)" }], "notes/doc.md", "file");
+		const compiled = await compileDocumentToPreview(collected, {});
+		const binary: Record<string, Uint8Array> = {};
+		const options = {
+			baseDir: "notes",
+			reader: createMemoryReader({ binary }),
+			binaryCache: new Map<string, BinaryDataUriCacheEntry>(),
+			maxBinaryBytes: 4096,
+			allowExternalResources: false,
+		};
+		const render = () => inlinePreviewAssets(compiled, options);
+		const missing = await render();
+		expect(missing.watchedLocalAssets).toContain(path);
+
+		binary[path] = new Uint8Array(4096);
+		const original = await render();
+		expect(original.binaryAssetHash).not.toBe(missing.binaryAssetHash);
+		binary[path] = binary[path].slice();
+		expect((await render()).binaryAssetHash).toBe(original.binaryAssetHash);
+		binary[path][1] = 1;
+		const replaced = await render();
+		expect(replaced.binaryAssetHash).not.toBe(original.binaryAssetHash);
+		expect(replaced.blocks[0].html).not.toBe(original.blocks[0].html);
+		expect(replaced.effectiveShellHash).toBe(original.effectiveShellHash);
+
+		binary[path] = new Uint8Array(options.maxBinaryBytes + 1);
+		const oversized = await render();
+		expect(oversized.binaryAssetHash).not.toBe(replaced.binaryAssetHash);
+		expect(oversized.watchedLocalAssets).toContain(path);
+		binary[path][1] = 1;
+		const oversizedEdit = await render();
+		expect(oversizedEdit.binaryAssetHash).not.toBe(oversized.binaryAssetHash);
+		expect(oversizedEdit.blocks[0].html).toBe(oversized.blocks[0].html);
+
+		delete binary[path];
+		const deleted = await render();
+		expect(deleted.binaryAssetHash).toBe(missing.binaryAssetHash);
+		expect(deleted.watchedLocalAssets).toContain(path);
+		binary[path] = new Uint8Array(4096);
+		expect((await render()).binaryAssetHash).toBe(original.binaryAssetHash);
+	});
+
 	it("inlines local relative <script src> and <link rel='stylesheet'>, returns watchedLocalAssets, and folds hashes into effectiveShellHash", async () => {
 		const md = [
 			"---",
@@ -114,6 +160,38 @@ describe("inlinePreviewAssets", () => {
 			".chart { color: navy; }",
 		);
 		expect(second.effectiveShellHash).not.toBe(first.effectiveShellHash);
+	});
+
+	it("resolves parsed attributes and leaves markup examples in raw text and comments alone", async () => {
+		const collected = collectDocument([{ path: "chapter.md", content: "Body" }], "chapter.md", "file");
+		const compiled = await compileDocumentToPreview(collected, {});
+		const example = '<img src="example.png">';
+		const constructed = vi.fn();
+		customElements.define("pfpdf-asset-example", class extends HTMLElement {
+			constructor() { super(); constructed(); }
+		});
+		compiled.headerHtml = [
+			"<pfpdf-asset-example></pfpdf-asset-example>",
+			"<!-- " + example + " -->",
+			"<textarea>" + example + "</textarea>",
+			'<template><script data-label="A > B" src="chapter&amp;index.js"></script></template>',
+		].join("");
+		const reads: string[] = [];
+		const inlined = await inlinePreviewAssets(compiled, {
+			baseDir: "", allowExternalResources: false,
+			reader: {
+				readText: async path => { reads.push(path); return 'const markup = \'<img src="example.png">\';'; },
+				readBinary: async path => { reads.push(path); return null; },
+			},
+		});
+		expect(constructed).not.toHaveBeenCalled();
+		expect(reads).toEqual(["chapter&index.js"]);
+		const page = new DOMParser().parseFromString(inlined.headerHtml, "text/html");
+		expect(page.querySelector("textarea")?.value).toBe(example);
+		const script = page.querySelector("template")?.content.querySelector("script");
+		expect(script?.getAttribute("data-label")).toBe("A > B");
+		expect(script?.getAttribute("data-pfpdf-inlined-src")).toBe("chapter&index.js");
+		expect(script?.textContent).toContain(example);
 	});
 
 	it("blocks and reports external https: script/link when allowExternalResources is false, and preserves them when true (Review Focus #3)", async () => {

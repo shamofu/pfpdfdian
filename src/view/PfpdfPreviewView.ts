@@ -683,9 +683,6 @@ export class PfpdfPreviewView extends ItemView {
 				if (!isWatchedAsset && !isWatchedBib && !isBoundMd) {
 					return;
 				}
-				if (isWatchedAsset) {
-					this.binaryCache.delete(norm);
-				}
 				if (isWatchedBib) {
 					this.bibCache.delete(norm);
 				}
@@ -698,10 +695,7 @@ export class PfpdfPreviewView extends ItemView {
 					if (!this.isFileBound(norm) || this.sourceInputs.get(norm) === saved) return;
 				}
 
-				void this.refreshPreview({
-					immediate: false,
-					forceFullReload: isWatchedAsset,
-				});
+				void this.refreshPreview({ immediate: false });
 			}),
 		);
 
@@ -1025,7 +1019,7 @@ export class PfpdfPreviewView extends ItemView {
 
 		const inlined = await inlinePreviewAssets(compiled, {
 			baseDir: collected.baseDir,
-			reader: this.createVaultAssetReader(),
+			reader: this.createVaultAssetReader(gen),
 			allowExternalResources: settings.allowExternalResourcesInLivePreview,
 			binaryCache: this.binaryCache,
 		});
@@ -1046,7 +1040,7 @@ export class PfpdfPreviewView extends ItemView {
 
 		// Track content+asset hash to mark PDF Outdated (NEVER auto-builds PDF)
 		const sourceHash = fnv1aHash(collected.sourceFiles.map(name => name + "\u0000" + this.sourceInputs.get(name))
-			.concat(inlined.effectiveShellHash).join("\u0000"));
+			.concat(inlined.effectiveShellHash, inlined.binaryAssetHash).join("\u0000"));
 		this.latestSourceHash = sourceHash;
 		this.pdfViewer?.updateSourceHash(sourceHash);
 
@@ -1169,7 +1163,7 @@ export class PfpdfPreviewView extends ItemView {
 		return { entries, watchedPaths };
 	}
 
-	private createVaultAssetReader(): AssetReader {
+	private createVaultAssetReader(generation: number): AssetReader {
 		const adapter = this.app.vault.adapter;
 		return {
 			readText: async (vaultPath: string): Promise<string | null> => {
@@ -1185,6 +1179,8 @@ export class PfpdfPreviewView extends ItemView {
 			},
 			readBinary: async (vaultPath: string): Promise<Uint8Array | null> => {
 				const norm = normalizeVaultPath(vaultPath);
+				// A Vault event can arrive while the first read of this image is pending.
+				if (generation === this.refreshGeneration) this.watchedLocalAssets.add(norm);
 				try {
 					if (!(await adapter.exists(norm))) {
 						return null;

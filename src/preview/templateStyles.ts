@@ -480,14 +480,50 @@ export function inlineStylesFromHead(doc: Document): string {
 interface PrintPageSize { width: number; height: number }
 
 function scopeTemplateSelector(selector: string): string {
-	// Skip escapes, comments, strings and attributes: e.g. [title="the body text"]
-	// denotes literal text, not the document's body element.
-	const tokens = /\\[\s\S]|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\[(?:\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\]\\])*\]|(^|[\s>+~,(])(:root|html|body)(?=$|[\s.#:>+~,)[])/gi;
-	return selector.replace(tokens, (token, before: string | undefined, name: string | undefined) => {
-		if (!name) return token;
-		const attr = name.toLowerCase() === "body" ? "body" : "html";
-		return `${before}[data-pfpdf-template-${attr}]`;
-	});
+	const documentName = /(?:html|body|:root)(?=$|[\s.#:>+~,)[\]]|\/\*)/iy;
+	const escape = /\\(?:[\da-f]{1,6}(?:\r\n|[\t\n\f\r ])?|[\s\S])?/iy;
+	let quote = "";
+	let inAttribute = false;
+	let canStartName = true;
+	let result = "";
+	let copied = 0;
+	for (let i = 0; i < selector.length;) {
+		const char = selector[i];
+		if (char === "\\") {
+			escape.lastIndex = i;
+			escape.test(selector);
+			i = escape.lastIndex;
+			canStartName = false;
+			continue;
+		}
+		if (quote) {
+			if (char === quote) quote = "";
+		} else if (selector.startsWith("/*", i)) {
+			const end = selector.indexOf("*/", i + 2);
+			i = end < 0 ? selector.length : end + 2;
+			continue;
+		} else if (char === '"' || char === "'") {
+			quote = char;
+		} else if (char === "[") {
+			inAttribute = true;
+		} else if (char === "]") {
+			inAttribute = false;
+		} else if (!inAttribute && canStartName) {
+			documentName.lastIndex = i;
+			const match = documentName.exec(selector);
+			if (match) {
+				const attr = match[0].toLowerCase() === "body" ? "body" : "html";
+				result += selector.slice(copied, i) + "[data-pfpdf-template-" + attr + "]";
+				i = documentName.lastIndex;
+				copied = i;
+				canStartName = false;
+				continue;
+			}
+		}
+		canStartName = !quote && !inAttribute && /[\s>+~,(]/.test(char);
+		i++;
+	}
+	return result + selector.slice(copied);
 }
 
 function printViewportLengths(value: string, page: PrintPageSize): string {
@@ -563,8 +599,8 @@ export function printTemplateStyles(css: string, scopeForLive = false, page: Pri
 	}
 	const unknownMargins = hasUnsupportedPageMargins(root.toString());
 	if (scopeForLive) {
-		root.walkRules(rule => { rule.selector = scopeTemplateSelector(rule.selector); });
-		root.walkAtRules(/^scope$/i, rule => { rule.params = scopeTemplateSelector(rule.params); });
+		root.walkRules(rule => { rule.selector = scopeTemplateSelector(rule.raws.selector?.raw ?? rule.selector); });
+		root.walkAtRules(/^scope$/i, rule => { rule.params = scopeTemplateSelector(rule.raws.params?.raw ?? rule.params); });
 	}
 	root.walkDecls(decl => { decl.value = printViewportLengths(decl.value, page); });
 	const result = root.toString() + (unknownMargins ? "\n:root{--pfpdf-unsupported-page-margins:1}" : "");

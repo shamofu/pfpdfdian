@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as processTimers from "node:timers";
+import { isLocalAbsolutePath, readPfpdfInstallation } from "./pfpdfInstallation";
 import { t } from "../i18n";
 import type { PreviewContentLayout } from "../core/previewZoom";
 import type {
@@ -75,8 +76,6 @@ export interface ResolvePdfOutputPathOptions {
 const CONTROL_CHAR_RE = /[\0\r\n]/;
 const WINDOWS_BATCH_EXT_RE = /\.(cmd|bat)$/i;
 const WINDOWS_KNOWN_EXE_EXT_RE = /\.(exe|com|cmd|bat)$/i;
-const CMD_META_RE = /([()%!^"<>&|;, ])/g;
-const CMD_EXE_META_RE = /([()%!^"<>&|;,= ])/g;
 
 /**
  * Tokenize a CLI command or argument string respecting single and double quotes
@@ -177,18 +176,15 @@ export function parseCommandString(raw: string): ParsedCommand {
 	};
 }
 
-export function isLocalAbsolutePath(value: string): boolean {
-	return process.platform === "win32" ? /^[a-z]:[\\/]/i.test(value) : value.startsWith("/") && !value.startsWith("//");
-}
-
 const packageLaunchers = /^(?:npx|npm|pnpm|pnpx|yarn|yarnpkg|bun|bunx|corepack)(?:-cli)?(?:\.(?:exe|com|cmd|bat|ps1|[cm]?js))?$/i;
 const commandShells = /^(?:cmd|powershell|pwsh|bash|sh|zsh|fish|env)(?:\.exe)?$/i;
 
 interface LocalCommand extends ParsedCommand {
 	options: string[];
+	env: NodeJS.ProcessEnv;
 }
 
-export function parseLocalCommand(raw: string, env: NodeJS.ProcessEnv = process.env): LocalCommand {
+export async function resolveLocalCommand(raw: string, env: NodeJS.ProcessEnv = process.env): Promise<LocalCommand> {
 	const parsed = parseCommandString(raw);
 	validateNoControlChars(raw, parsed.baseArgs);
 	const name = path.basename(parsed.command);
@@ -204,14 +200,29 @@ export function parseLocalCommand(raw: string, env: NodeJS.ProcessEnv = process.
 		if (!script || !isLocalAbsolutePath(script) || !/\.[cm]?js$/i.test(script) ||
 			packageLaunchers.test(path.basename(script)) || !isRegularFile(script)) throw new Error(setup);
 	}
-	const executable = process.platform === "win32"
-		? resolveWindowsExecutable(parsed.command, process.cwd(), env).executable
-		: local ? parsed.command : (env.PATH ?? "").split(path.delimiter)
-			.filter(isLocalAbsolutePath).map(dir => path.join(dir, name)).find(isExecutableFile);
+	const windowsCommand = process.platform === "win32" ? resolveWindowsExecutable(parsed.command, process.cwd(), env) : undefined;
+	const executable = windowsCommand?.executable ?? (local ? parsed.command : (env.PATH ?? "").split(path.delimiter)
+		.filter(isLocalAbsolutePath).map(dir => path.join(dir, name)).find(isExecutableFile));
 	if (!executable || !isLocalAbsolutePath(executable) || !isExecutableFile(executable)) {
 		throw new Error(t("Could not find an installed executable for {command}. {setup}", "{command} の実行ファイルが見つかりません。{setup}", { command: parsed.command, setup }));
 	}
-	return { command: executable, baseArgs: isNode ? parsed.baseArgs.slice(0, 1) : [],
+	if (windowsCommand?.isBatch) {
+		const installation = await readPfpdfInstallation(executable).catch(() => undefined);
+		if (!installation?.declaredLauncher || !installation.shimDirectory) {
+			throw new Error(t("Unrecognized Windows batch launcher. Set pfpdf command to node followed by the absolute path to the installed pfpdf JavaScript entry point or a trusted JavaScript wrapper.", "この Windows バッチは認識できません。「pfpdf コマンド」には node に続けて、インストール済みの pfpdf の JavaScript エントリーポイントか、信頼できる JavaScript ラッパーの絶対パスを指定してください。"));
+		}
+		const adjacent = path.join(installation.shimDirectory, "node.exe");
+		const node = isExecutableFile(adjacent) ? adjacent : resolveWindowsExecutable("node.exe", process.cwd(), env).executable;
+		if (!isLocalAbsolutePath(node) || !isExecutableFile(node)) {
+			throw new Error(t("Could not find node.exe beside the pfpdf launcher or on PATH. Set pfpdf command to the absolute paths to Node.js and the pfpdf JavaScript entry point.", "pfpdf ランチャーと同じ場所にも PATH 上にも node.exe が見つかりません。「pfpdf コマンド」には Node.js と pfpdf の JavaScript エントリーポイントの絶対パスを指定してください。"));
+		}
+		if (installation.nodePathPrefix) {
+			const inherited = getEnvCaseInsensitive(env, "NODE_PATH");
+			env = mergeProcessEnv(env, { NODE_PATH: [installation.nodePathPrefix, inherited].filter(Boolean).join(path.delimiter) });
+		}
+		return { command: node, baseArgs: [installation.launcher], options: parsed.baseArgs, env };
+	}
+	return { command: executable, env, baseArgs: isNode ? parsed.baseArgs.slice(0, 1) : [],
 		options: isNode ? parsed.baseArgs.slice(1) : parsed.baseArgs };
 }
 
@@ -283,9 +294,9 @@ function resolveBrowserOptions(config: Pick<PfpdfBuildRequest, "browserPath" | "
 	return { browser, baseOptions: base.remaining, extraArgs: extra.remaining, explicitLogLevel: base.explicitLogLevel || extra.explicitLogLevel };
 }
 
-export function validatePdfBuildSettings(command: string, browserPath: string, extraArgs: string): void {
+export async function validatePdfBuildSettings(command: string, browserPath: string, extraArgs: string): Promise<void> {
 	resolveBrowserOptions({ browserPath, extraArgs }, configuredCommandOptions(command), true);
-	parseLocalCommand(command);
+	await resolveLocalCommand(command);
 }
 
 export function buildPfpdfCliArgs(req: PfpdfBuildRequest, commandOptions: string[] = []): string[] {
@@ -522,28 +533,6 @@ export function resolveWindowsExecutable(
 	};
 }
 
-function escapeWindowsCmdExecutable(executable: string): string {
-	if (executable.includes('"')) {
-		throw new Error(t("Invalid double quote in Windows executable path", "Windows の実行ファイルのパスに無効な二重引用符があります。"));
-	}
-	return executable.replace(CMD_EXE_META_RE, "^$1");
-}
-
-/**
- * Escapes an argument for invocation of a Windows .cmd/.bat file through
- * `cmd.exe /d /s /c` with `windowsVerbatimArguments: true`.
- * Double-escaping cmd metacharacters prevents CVE-2024-27980 style batch injection
- * while delivering spaces, Japanese characters, quotes, and %VAR% verbatim.
- */
-function escapeWindowsCmdArg(arg: string): string {
-	let escaped = arg.replace(/(\\*)"/g, '$1$1\\"');
-	escaped = escaped.replace(/(\\*)$/, "$1$1");
-	escaped = `"${escaped}"`;
-	escaped = escaped.replace(CMD_META_RE, "^$1");
-	escaped = escaped.replace(CMD_META_RE, "^$1");
-	return escaped;
-}
-
 function validateNoControlChars(command: string, args: string[]): void {
 	if (CONTROL_CHAR_RE.test(command)) {
 		throw new Error(t("Invalid control character in pfpdf command", "pfpdf コマンドに無効な制御文字があります。"));
@@ -595,7 +584,7 @@ export class PfpdfRunner {
 		let cliArgs: string[];
 		let parsed: LocalCommand;
 		try {
-			parsed = parseLocalCommand(commandStr, mergeProcessEnv(process.env, req.env));
+			parsed = await resolveLocalCommand(commandStr, mergeProcessEnv(process.env, req.env));
 			cliArgs = buildPfpdfCliArgs(req, parsed.options);
 			validateNoControlChars(commandStr, cliArgs);
 		} catch (err) {
@@ -641,10 +630,7 @@ export class PfpdfRunner {
 			};
 		}
 
-		const result = await this.run(parsed, cliArgs, cwd, callbacks, {
-			timeoutMs: req.timeoutMs,
-			env: req.env,
-		});
+		const result = await this.run(parsed, cliArgs, cwd, callbacks, req.timeoutMs);
 		return {
 			...result,
 			outputPath: req.outputPath,
@@ -658,7 +644,7 @@ export class PfpdfRunner {
 		config: Pick<PfpdfBuildRequest, "browserPath" | "extraArgs"> = {},
 	): Promise<PfpdfBuildResult> {
 		try {
-			const parsed = parseLocalCommand(commandStr);
+			const parsed = await resolveLocalCommand(commandStr);
 			const { browser, baseOptions } = resolveBrowserOptions(config, parsed.options, false);
 			const args = browser ? ["--doctor", "--browser-path", browser] : ["--doctor"];
 			return this.run(parsed, [...args, ...baseOptions], cwd, callbacks);
@@ -670,11 +656,11 @@ export class PfpdfRunner {
 	}
 
 	private async run(
-		parsed: ParsedCommand,
+		parsed: LocalCommand,
 		args: string[],
 		cwd: string,
 		callbacks?: PfpdfRunCallbacks,
-		opts?: { timeoutMs?: number; env?: NodeJS.ProcessEnv },
+		timeoutMs?: number,
 	): Promise<PfpdfBuildResult> {
 		if (this.activeProcess !== null) {
 			return {
@@ -692,7 +678,6 @@ export class PfpdfRunner {
 			};
 		}
 
-		const mergedEnv = mergeProcessEnv(process.env, opts?.env);
 		const combinedArgs = [...parsed.baseArgs, ...args];
 		try {
 			validateNoControlChars(parsed.command, combinedArgs);
@@ -711,52 +696,6 @@ export class PfpdfRunner {
 				args: combinedArgs,
 				error: message,
 			};
-		}
-
-		let spawnBin = parsed.command;
-		let spawnArgs = combinedArgs;
-		let windowsVerbatimArguments = false;
-
-		if (process.platform === "win32") {
-			const resolved = resolveWindowsExecutable(parsed.command, cwd, mergedEnv);
-			if (resolved.isBatch) {
-				try {
-					const escapedExe = escapeWindowsCmdExecutable(resolved.executable);
-					const escapedArgs = combinedArgs.map(escapeWindowsCmdArg);
-					const commandLine =
-						escapedArgs.length > 0
-							? `${escapedExe} ${escapedArgs.join(" ")}`
-							: escapedExe;
-					spawnBin =
-						getEnvCaseInsensitive(mergedEnv, "ComSpec") ?? "cmd.exe";
-					// Switch cmd.exe to UTF-8 (CP 65001) before invoking the batch shim so
-					// non-ASCII (e.g. Japanese) paths inside UTF-8 npm/pnpm .cmd files do not mojibake.
-					spawnArgs = [
-						"/d",
-						"/s",
-						"/c",
-						`"chcp 65001>nul 2>nul & ${commandLine}"`,
-					];
-					windowsVerbatimArguments = true;
-				} catch (err) {
-					const message = err instanceof Error ? err.message : String(err);
-					return {
-						success: false,
-						exitCode: null,
-						signal: null,
-						cancelled: false,
-						stdout: "",
-						stderr: "",
-						durationMs: 0,
-						classification: t("Invalid Windows batch command: {message}", "Windows のバッチコマンドに誤りがあります。{message}", { message }),
-						command: parsed.command,
-						args: combinedArgs,
-						error: message,
-					};
-				}
-			} else {
-				spawnBin = resolved.executable;
-			}
 		}
 
 		const startTime = Date.now();
@@ -786,12 +725,11 @@ export class PfpdfRunner {
 
 			let child: ChildProcess;
 			try {
-				child = spawn(spawnBin, spawnArgs, {
+				child = spawn(parsed.command, combinedArgs, {
 					cwd,
-					env: mergedEnv,
+					env: parsed.env,
 					shell: false,
 					windowsHide: true,
-					windowsVerbatimArguments,
 					stdio: ["ignore", "pipe", "pipe"],
 				});
 			} catch (err) {
@@ -819,11 +757,11 @@ export class PfpdfRunner {
 				cwd,
 			});
 
-			if (opts?.timeoutMs && opts.timeoutMs > 0) {
+			if (timeoutMs && timeoutMs > 0) {
 				timeoutHandle = processTimers.setTimeout(() => {
 					timedOut = true;
 					this.terminateProcessTree(child);
-				}, opts.timeoutMs);
+				}, timeoutMs);
 				timeoutHandle.unref?.();
 			}
 
@@ -891,7 +829,7 @@ export class PfpdfRunner {
 						classification: t("pfpdf CLI failure: render timed out", "描画がタイムアウトしました。"),
 						command: parsed.command,
 						args: combinedArgs,
-						error: t("pfpdf timed out after {ms}ms", "pfpdf が {ms} ミリ秒でタイムアウトしました。", { ms: opts?.timeoutMs ?? 0 }),
+						error: t("pfpdf timed out after {ms}ms", "pfpdf が {ms} ミリ秒でタイムアウトしました。", { ms: timeoutMs ?? 0 }),
 					});
 					return;
 				}
@@ -918,7 +856,7 @@ export class PfpdfRunner {
 	private terminateProcessTree(proc: ChildProcess): void {
 		const safeKill = (signal?: NodeJS.Signals): void => {
 			try {
-				if (proc.exitCode === null && !proc.killed) {
+				if (this.activeProcess === proc && proc.exitCode === null && proc.signalCode === null) {
 					proc.kill(signal);
 				}
 			} catch {
@@ -959,11 +897,8 @@ export class PfpdfRunner {
 		}
 
 		safeKill("SIGTERM");
-		const forceKill = processTimers.setTimeout(() => {
-			if (this.activeProcess === proc) {
-				safeKill("SIGKILL");
-			}
-		}, 1500);
+		const forceKill = processTimers.setTimeout(() => safeKill("SIGKILL"), 1500);
 		forceKill.unref?.();
+		proc.once("close", () => processTimers.clearTimeout(forceKill));
 	}
 }

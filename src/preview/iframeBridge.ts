@@ -4,6 +4,7 @@ import type { ConsoleLogLevel } from "../core/types";
 import type { PreviewPageState, PreviewZoom } from "../core/previewZoom";
 import { livePaginationScript } from "./livePagination";
 import { templateMeasurementScript } from "./templateMeasurement";
+import { parsePreviewFragment, previewElements } from "./htmlFragment";
 
 export interface PreviewBridgeBlock {
 	id: string;
@@ -150,9 +151,14 @@ function safeJsonForInlineScript(value: unknown): string {
  * and therefore unaffected.
  */
 export function stripUserScripts(html: string): string {
-	return html
-		.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "<!-- pfpdf-script-disabled -->")
-		.replace(/<script\b[^>]*\/?>/gi, "<!-- pfpdf-script-disabled -->");
+	if (!/<script\b/i.test(html)) return html;
+	const template = parsePreviewFragment(html);
+	let changed = false;
+	for (const script of previewElements(template.content, "script")) {
+		script.replaceWith(script.ownerDocument.createComment(" pfpdf-script-disabled "));
+		changed = true;
+	}
+	return changed ? template.innerHTML : html;
 }
 
 const HAS_BLOCK_WRAPPER_RE = /^\s*<[a-zA-Z][^>]*\bdata-pfpdf-block-id=/;
@@ -237,17 +243,13 @@ function buildHeadBridgeScript(instanceId: string): string {
 function buildRuntimeBridgeScript(
 	instanceId: string,
 	waitForWindowLoad: boolean,
-	enableScripts: boolean,
 	zoom: PreviewZoom,
 ): string {
 	const idLiteral = safeJsonForInlineScript(instanceId);
 	const waitLiteral = waitForWindowLoad ? "true" : "false";
-	const scriptsLiteral = enableScripts ? "true" : "false";
 	return `(function(){
   var INSTANCE_ID = ${idLiteral};
   var WAIT_FOR_LOAD = ${waitLiteral};
-  var ENABLE_SCRIPTS = ${scriptsLiteral};
-  var HAS_WRAPPER_RE = /^\\s*<[a-zA-Z][^>]*\\bdata-pfpdf-block-id=/;
 
   function postToHost(payload) {
     if (typeof window.__pfpdfBridgePost === "function") {
@@ -261,28 +263,18 @@ function buildRuntimeBridgeScript(
     } catch (_) {}
   }
 
-  function sanitizeScripts(html) {
-    if (ENABLE_SCRIPTS) return html;
-    return html
-      .replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script\\s*>/gi, "<!-- pfpdf-script-disabled -->")
-      .replace(/<script\\b[^>]*\\/?>/gi, "<!-- pfpdf-script-disabled -->");
-  }
-
   function createBlockNode(block) {
-    var html = sanitizeScripts(block.html || "");
-    if (HAS_WRAPPER_RE.test(html)) {
-      var tpl = document.createElement("template");
-      tpl.innerHTML = html.trim();
-      var first = tpl.content.firstElementChild;
-      if (first) return first;
-    }
+    var tpl = document.createElement("template");
+    tpl.innerHTML = block.html || "";
+    var first = tpl.content.firstElementChild;
+    if (first && first.hasAttribute("data-pfpdf-block-id")) return first;
     var div = document.createElement("div");
     div.className = "pfpdf-block";
     div.setAttribute("data-pfpdf-block-id", String(block.id));
     div.setAttribute("data-source-file", String(block.sourceFile || ""));
     div.setAttribute("data-source-line", String(block.startLine));
     div.setAttribute("data-source-line-end", String(block.endLine));
-    div.innerHTML = html;
+    div.appendChild(tpl.content);
     return div;
   }
 
@@ -306,7 +298,7 @@ function buildRuntimeBridgeScript(
             existing.setAttribute("data-source-file", nextNode.getAttribute("data-source-file") || String(op.block.sourceFile || ""));
             existing.setAttribute("data-source-line", nextNode.getAttribute("data-source-line") || String(op.block.startLine));
             existing.setAttribute("data-source-line-end", nextNode.getAttribute("data-source-line-end") || String(op.block.endLine));
-            existing.innerHTML = nextNode.innerHTML;
+            existing.replaceChildren(...nextNode.childNodes);
           } else {
             existing.replaceWith(nextNode);
           }
@@ -545,7 +537,6 @@ export function buildPreviewSrcdoc(
 	const runtimeBridge = buildRuntimeBridgeScript(
 		options.instanceId,
 		options.allowExternalResources,
-		options.enableScripts,
 		options.zoom ?? "fit-width",
 	);
 

@@ -1,7 +1,10 @@
 import * as fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import * as path from "node:path";
-import { isLocalAbsolutePath } from "./pfpdfRunner";
+
+export function isLocalAbsolutePath(value: string): boolean {
+	return process.platform === "win32" ? /^[a-z]:[\\/]/i.test(value) : value.startsWith("/") && !value.startsWith("//");
+}
 
 // Fingerprints of the complete npm cmd-shim 8 and pnpm 12.23 shell programs.
 // The install-specific launcher and quoted dependency paths vary between installs.
@@ -34,6 +37,7 @@ export async function readPfpdfInstallation(executable: string, files?: Set<stri
 	if (!isLocalAbsolutePath(launcher)) return;
 	let forwarded = true;
 	let shimDirectory: string | undefined;
+	let nodePathPrefix: string | undefined;
 	if (!/[/\\]dist[/\\](?:launcher|cli)\.js$/.test(launcher)) {
 		if (!/^pfpdf(?:\.(?:cmd|bat|ps1))?$/i.test(path.basename(launcher))) return;
 		const file = await fs.stat(launcher);
@@ -42,7 +46,12 @@ export async function readPfpdfInstallation(executable: string, files?: Set<stri
 		const relative = shim.match(/(?:%~dp0|%dp0%|\$\{?basedir(?:_abs|_win)?\}?["']?)[/\\]["']?([^"'\r\n]*?[/\\]pfpdf[/\\]dist[/\\](?:launcher|cli)\.js)/i);
 		if (!relative) return;
 		forwarded = generatedShim(shim, relative[1]);
-		const local = /\.(?:cmd|bat)$/i.test(launcher) ? relative[1].replace(/\\/g, "/") : relative[1];
+		const batch = /\.(?:cmd|bat)$/i.test(launcher);
+		if (forwarded && batch) {
+			// The pnpm shim prepends its dependency directories to the inherited NODE_PATH.
+			nodePathPrefix = /^ {2}@SET "NODE_PATH=([^"%\r\n]+)"\r?$/m.exec(shim)?.[1];
+		}
+		const local = batch ? relative[1].replace(/\\/g, "/") : relative[1];
 		shimDirectory = path.dirname(launcher);
 		const target = path.resolve(shimDirectory, local);
 		if (!isLocalAbsolutePath(target)) return;
@@ -60,7 +69,7 @@ export async function readPfpdfInstallation(executable: string, files?: Set<stri
 	if (!("bin" in pkg) || !pkg.bin || typeof pkg.bin !== "object" || !("pfpdf" in pkg.bin)) return;
 	if (typeof pkg.bin.pfpdf !== "string" || !pkg.bin.pfpdf) return;
 	return {
-		directory, launcher, shimDirectory,
+		directory, launcher, shimDirectory, nodePathPrefix,
 		declaredLauncher: forwarded && path.resolve(directory, pkg.bin.pfpdf) === launcher,
 		version: "version" in pkg && typeof pkg.version === "string" ? pkg.version : undefined,
 	};

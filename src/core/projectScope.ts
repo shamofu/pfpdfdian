@@ -37,13 +37,11 @@ export interface ProjectScopeResolution {
  * `./` or `/`, no duplicate `/`, and no trailing `/`.
  */
 export function normalizeVaultPath(filePath: string): string {
-	let normalized = filePath.replace(/\\/g, "/").trim();
-	while (normalized.startsWith("./")) {
-		normalized = normalized.slice(2);
-	}
-	normalized = normalized.replace(/\/+/g, "/");
-	normalized = normalized.replace(/^\/+/, "").replace(/\/+$/, "");
-	return normalized;
+	const pathText = filePath.replace(/\\/g, "/").trim();
+	let start = 0;
+	while (pathText.startsWith("./", start)) start += 2;
+	const normalized = pathText.slice(start).replace(/\/+/g, "/");
+	return normalized.slice(normalized.startsWith("/") ? 1 : 0, normalized.endsWith("/") ? -1 : undefined);
 }
 
 /**

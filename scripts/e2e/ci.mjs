@@ -594,6 +594,24 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 			assert.ok(initialBootId.length > 0, "Expected non-empty script boot id.");
 
 			await assertFooterUnobstructed(previewRoot);
+			const pressed = previewRoot.getByRole("button", { name: "Live", exact: true, pressed: true });
+			assert.deepEqual(await pressed.evaluate(button => {
+				const style = getComputedStyle(button);
+				return [style.textDecorationLine, style.textDecorationThickness];
+			}), ["underline", "2px"]);
+			const diagnosticStyles = await page.locator(".markdown-source-view .cm-content").first().evaluate(editor => {
+				const marker = editor.appendChild(document.createElement("span"));
+				try {
+					return ["error", "warning", "info"].map(severity => {
+						marker.className = "pfpdf-diag-" + severity;
+						const style = getComputedStyle(marker);
+						return [style.textDecorationLine, style.textDecorationStyle];
+					});
+				} finally {
+					marker.remove();
+				}
+			});
+			assert.deepEqual(diagnosticStyles, [["underline", "wavy"], ["underline", "wavy"], ["underline", "dotted"]]);
 			await previewRoot.locator(".pfpdfdian-drawer-header").waitFor({ state: "hidden" });
 			await page.screenshot({ path: join(resultsDir, "live-preview.png") });
 			await previewRoot.getByRole("button", { name: "Preview options" }).click();

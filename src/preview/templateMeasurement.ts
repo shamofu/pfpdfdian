@@ -79,6 +79,7 @@ export function readTemplatePageAreas(
 		}
 	}
 
+	// These probes run inside the sandboxed iframe, which provides the native DOM factories.
 	// Resolve percentages, physical lengths, calc() and variables using the browser.
 	// Read the real slot's max-width and padding at a fixed paper width, outside
 	// the zoomed multicolumn flow, without cloning document content or scripts.

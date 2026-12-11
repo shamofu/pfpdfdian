@@ -14,8 +14,10 @@ export async function checkFolderDocument(page, root, browserPath, selectZoom) {
 	const folder = "Shared report";
 	const templates = "Shared report theme";
 	const files = ["A.md", "B.md", "C.md"].map(name => folder + "/" + name);
+	const imagePath = folder + "/diagram.svg";
+	const diagram = width => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="10"><rect width="100%" height="10" fill="navy"/></svg>`;
 	const command = `"${process.execPath}" "${join(root, "node_modules/@pfnet-research/pfpdf/dist/launcher.js")}"`;
-	await page.evaluate(async ({ folder, templates, files, command, browserPath }) => {
+	await page.evaluate(async ({ folder, templates, files, command, browserPath, imagePath, image }) => {
 		const { vault, workspace, plugins } = globalThis.app;
 		const plugin = plugins.plugins.pfpdfdian;
 		Object.assign(plugin.settings, { pfpdfCommand: command, browserPath, extraArgs: "", customTemplatePath: "",
@@ -31,10 +33,11 @@ export async function checkFolderDocument(page, root, browserPath, selectZoom) {
 		await vault.create(templates + "/vivliostyle.css", "@page { margin: 16mm; }");
 		await vault.create(templates + "/brand.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="12"><rect width="20" height="12" fill="teal"/></svg>');
 		await vault.create(folder + "/brand.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="37" height="11"><rect width="37" height="11" fill="purple"/></svg>');
+		await vault.create(imagePath, image);
 		const chapters = [
 			'---\ntitle: Shared report\nlogo: brand.svg\ntoc: false\n---\n\n# Alpha\n\nChapterAlphaToken\n\n<input id="shared-input" value="initial">\n',
 			'# Beta\n\nChapterBetaToken\n',
-			'# Gamma\n\nChapterGammaToken\n',
+			'# Gamma\n\nChapterGammaToken\n\n![Folder diagram](diagram.svg)\n',
 		];
 		const existingPreview = workspace.getLeavesOfType("pfpdfdian-preview")[0];
 		const sourceGroup = workspace.getLeavesOfType("markdown").find(leaf => leaf.parent !== existingPreview?.parent);
@@ -46,7 +49,7 @@ export async function checkFolderDocument(page, root, browserPath, selectZoom) {
 		const first = workspace.getLeavesOfType("markdown").find(leaf => leaf.view.file?.path === files[0]);
 		workspace.setActiveLeaf(first, { focus: true });
 		globalThis.app.commands.executeCommandById("pfpdfdian:open-preview");
-	}, { folder, templates, files, command, browserPath });
+	}, { folder, templates, files, command, browserPath, imagePath, image: diagram(24) });
 
 	const preview = page.locator(".pfpdfdian-preview-container").first();
 	const frame = preview.frameLocator("iframe.pfpdf-live-iframe");
@@ -164,6 +167,25 @@ export async function checkFolderDocument(page, root, browserPath, selectZoom) {
 	for (const file of [files[0], files[2], files[1]]) await activateChapter(page, file);
 	assert.equal(await pdfPane.isVisible(), true);
 	assert.deepEqual(await pdfState(), before, "Chapter switches must preserve the built PDF, page, zoom and painted canvas");
+
+	const outdated = pdfPane.locator(".pfpdfdian-pdf-outdated-banner");
+	assert.equal(await outdated.isVisible(), false);
+	const writeDiagram = image => page.evaluate(async ({ path, image }) => {
+		const { vault } = globalThis.app;
+		await vault.modify(vault.getAbstractFileByPath(path), image);
+	}, { path: imagePath, image });
+	const replacement = diagram(42);
+	await writeDiagram(replacement);
+	await outdated.waitFor({ state: "visible" });
+	assert.deepEqual(await pdfState(), before, "An image edit must preserve the last built PDF");
+	await preview.getByRole("button", { name: "Live", exact: true }).click();
+	const replacementSrc = "data:image/svg+xml;base64," + Buffer.from(replacement).toString("base64");
+	const changedImage = frame.locator(`img[alt="Folder diagram"][src="${replacementSrc}"]`);
+	assert.equal(await changedImage.evaluate(async img => { await img.decode(); return img.naturalWidth; }), 42);
+	await preview.getByRole("button", { name: "PDF", exact: true }).click();
+	await outdated.waitFor({ state: "visible" });
+	await writeDiagram(diagram(24));
+	await outdated.waitFor({ state: "hidden" });
 
 	await page.reload();
 	await page.waitForFunction(() => Boolean(globalThis.app?.workspace?.layoutReady && globalThis.app?.plugins?.plugins?.pfpdfdian));

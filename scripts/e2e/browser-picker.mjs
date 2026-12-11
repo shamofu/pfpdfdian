@@ -64,7 +64,7 @@ async function assertBlocked(page, title) {
 }
 
 export async function checkBrowserPicker(page, root, browserPath) {
-	const command = `"${process.execPath}" "${join(root, "node_modules/@pfnet-research/pfpdf/dist/launcher.js")}"`;
+	const command = `"${join(root, "node_modules", ".bin", process.platform === "win32" ? "pfpdf.cmd" : "pfpdf")}"`;
 	await page.evaluate(async command => {
 		const { vault, plugins } = globalThis.app;
 		const plugin = plugins.plugins.pfpdfdian;

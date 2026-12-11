@@ -102,6 +102,9 @@ export async function checkTemplateNetwork(page, runtime) {
 export async function checkOfflinePdf(page, browserPath, browserCache) {
 	const cachedBrowsers = async () => existsSync(browserCache) ? readdir(browserCache) : [];
 	assert.deepEqual(await cachedBrowsers(), []);
+	const doctor = await page.evaluate(() => globalThis.app.plugins.plugins.pfpdfdian.runDoctorDiagnostics());
+	assert.equal(doctor.success, true, doctor.stderr || doctor.stdout || doctor.classification);
+	assert.equal(JSON.parse(doctor.stdout).command, "doctor");
 	const results = await page.evaluate(async () => {
 		const app = globalThis.app;
 		const plugin = app.plugins.plugins.pfpdfdian;
@@ -134,5 +137,5 @@ export async function checkOfflinePdf(page, browserPath, browserCache) {
 	}
 	assert.notEqual(results[0].output, results[1].output);
 	assert.deepEqual(await cachedBrowsers(), [], "Build and export must leave the managed browser cache empty.");
-	return "Build and Export produced separate PDFs through the offline proxy, each using the persisted installed browser exactly once, with an empty managed browser cache.";
+	return "The installed CLI launcher ran diagnostics, Build, and Export with the persisted browser through the offline proxy. The two PDFs were distinct and the managed browser cache stayed empty.";
 }

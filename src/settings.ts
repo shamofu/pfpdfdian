@@ -40,7 +40,7 @@ export class PfpdfdianSettingTab extends PluginSettingTab {
 				items: [
 					{
 						name: t("pfpdf command", "pfpdf コマンド"),
-						desc: t("Enter pfpdf or the absolute path to an installed pfpdf executable or trusted local wrapper. Quote command paths containing spaces.", "pfpdf、またはインストール済みの pfpdf か信頼できるローカルラッパーの絶対パスを入力します。パスに空白が含まれる場合は引用符で囲んでください。"),
+					desc: t("Enter pfpdf or the absolute path to your installed CLI. On Windows, use an npm or pnpm pfpdf launcher, a native executable, or node followed by the absolute path to a trusted JavaScript wrapper. Quote paths containing spaces.", "pfpdf、またはインストール済みの CLI の絶対パスを入力します。Windows では npm・pnpm の pfpdf ランチャー、ネイティブ実行ファイル、または node に続けて信頼できる JavaScript ラッパーの絶対パスを指定してください。空白を含むパスは引用符で囲みます。"),
 						control: { type: "text", key: "pfpdfCommand", placeholder: "pfpdf" },
 					},
 					{

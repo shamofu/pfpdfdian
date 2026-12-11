@@ -19,6 +19,15 @@ describe("physical print styles", () => {
 		expect(printTemplateStyles(css, false)).toContain("html > body");
 	});
 
+	it("scopes document names without interpreting attribute values, comments or escaped identifiers", () => {
+		const label = "body html :root ".repeat(1000);
+		const selector = `[title='${label}'], .chapter\\ body, :is(html, BODY), :not(:root)`;
+		const result = printTemplateStyles(`@scope (html) { ${selector} { color: blue } }`, true);
+		expect(result).toContain("@scope ([data-pfpdf-template-html])");
+		expect(result).toContain(`[title='${label}'], .chapter\\ body, :is([data-pfpdf-template-html], [data-pfpdf-template-body]), :not([data-pfpdf-template-html])`);
+		expect(printTemplateStyles("body/* body */ > html {}", true)).toContain("[data-pfpdf-template-body]/* body */ > [data-pfpdf-template-html]");
+	});
+
 	it("preserves style media attributes and declaration order when collecting the template head", () => {
 		const doc = new DOMParser().parseFromString(`<head>
 			<style>p{line-height:1.1}</style><style media="print">p{line-height:1.3}</style>

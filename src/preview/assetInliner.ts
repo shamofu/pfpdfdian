@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
 import { t } from "../i18n";
+import { createHtmlElement } from "../core/dom";
+import { parsePreviewFragment, previewElements } from "./htmlFragment";
 import { fnv1aHash } from "../core/hash";
 import { getParentFolder, normalizeVaultPath } from "../core/projectScope";
 import type { DiagnosticItem } from "../core/types";
@@ -28,6 +31,7 @@ export interface AssetInlineOptions {
 
 export interface InlinedPreviewDocument extends CompiledDocument {
 	effectiveShellHash: string;
+	binaryAssetHash: string;
 	watchedLocalAssets: string[];
 	blockedExternalResources: string[];
 }
@@ -146,9 +150,6 @@ export function escapeHtmlAttr(value: string): string {
 		.replace(/>/g, "&gt;");
 }
 
-function safeCommentText(value: string): string {
-	return value.replace(/--/g, "- -");
-}
 
 function escapeInlineScript(code: string): string {
 	return code.replace(/<\/script/gi, "<\\/script");
@@ -184,29 +185,6 @@ export function parseTagAttributes(attrText: string): ParsedAttr[] {
 	return attrs;
 }
 
-async function replaceAsync(
-	input: string,
-	regex: RegExp,
-	replacer: (match: RegExpExecArray) => Promise<string>,
-): Promise<string> {
-	const flags = regex.flags.includes("g") ? regex.flags : `${regex.flags}g`;
-	const re = new RegExp(regex.source, flags);
-	let result = "";
-	let lastIndex = 0;
-	let match: RegExpExecArray | null;
-
-	while ((match = re.exec(input)) !== null) {
-		result += input.slice(lastIndex, match.index);
-		result += await replacer(match);
-		lastIndex = match.index + match[0].length;
-		if (match[0].length === 0) {
-			re.lastIndex++;
-		}
-	}
-
-	result += input.slice(lastIndex);
-	return result;
-}
 
 interface InlineRunContext {
 	options: AssetInlineOptions;
@@ -214,27 +192,9 @@ interface InlineRunContext {
 	watchedLocalAssets: Set<string>;
 	blockedExternalResources: Set<string>;
 	shellHashEntries: Map<string, string>;
+	binaryFingerprints: Map<string, string>;
 	diagnostics: DiagnosticItem[];
 	passBinaryMemo: Map<string, string | null>;
-}
-
-function computeBinaryFingerprint(bytes: Uint8Array): string {
-	// Fast deterministic sample+size fingerprint for cache validation
-	const len = bytes.byteLength;
-	if (len <= 1024) {
-		let acc = `${len}:`;
-		for (let i = 0; i < len; i++) {
-			acc += String.fromCharCode(bytes[i]);
-		}
-		return fnv1aHash(acc);
-	}
-	const step = Math.max(1, Math.floor(len / 256));
-	let acc = `${len}:`;
-	for (let i = 0; i < len; i += step) {
-		acc += String.fromCharCode(bytes[i]);
-	}
-	acc += String.fromCharCode(bytes[len - 1]);
-	return fnv1aHash(acc);
 }
 
 async function inlineBinaryAsset(
@@ -246,14 +206,20 @@ async function inlineBinaryAsset(
 		return ctx.passBinaryMemo.get(vaultPath) ?? null;
 	}
 
+	ctx.watchedLocalAssets.add(vaultPath);
 	const raw = await ctx.options.reader.readBinary(vaultPath);
 	if (raw === null) {
+		ctx.binaryFingerprints.set(vaultPath, "missing");
+		ctx.options.binaryCache?.delete(vaultPath);
 		ctx.passBinaryMemo.set(vaultPath, null);
 		return null;
 	}
 
 	const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+	const fingerprint = createHash("sha256").update(bytes).digest("hex");
+	ctx.binaryFingerprints.set(vaultPath, fingerprint);
 	if (bytes.byteLength > ctx.maxBinaryBytes) {
+		ctx.options.binaryCache?.delete(vaultPath);
 		const limitMb = Math.round((ctx.maxBinaryBytes / (1024 * 1024)) * 10) / 10;
 		ctx.diagnostics.push({
 			severity: "warning",
@@ -268,8 +234,6 @@ async function inlineBinaryAsset(
 		return null;
 	}
 
-	ctx.watchedLocalAssets.add(vaultPath);
-	const fingerprint = computeBinaryFingerprint(bytes);
 	const cached = ctx.options.binaryCache?.get(vaultPath);
 	if (
 		cached &&
@@ -297,208 +261,84 @@ async function transformHtmlAssets(
 	ctx: InlineRunContext,
 	location: { filePath?: string; line: number },
 ): Promise<string> {
-	let current = html;
-
-	// 1. Handle <link ... href="...">
-	current = await replaceAsync(
-		current,
-		/<link\b([^>]*?)\/?>/gi,
-		async (match) => {
-			const fullTag = match[0];
-			const attrText = match[1] ?? "";
-			const attrs = parseTagAttributes(attrText);
-			const hrefAttr = attrs.find((a) => a.name === "href");
-			if (!hrefAttr || !hrefAttr.value.trim()) {
-				return fullTag;
-			}
-			const href = hrefAttr.value.trim();
-			const relAttr = attrs.find((a) => a.name === "rel");
-			const relTokens = (relAttr?.value ?? "")
-				.toLowerCase()
-				.split(/\s+/)
-				.filter(Boolean);
-			const isStylesheet =
-				relTokens.includes("stylesheet") || /\.css(?:[?#].*)?$/i.test(href);
-
-			if (isExternalUrl(href)) {
-				if (!ctx.options.allowExternalResources) {
-					ctx.blockedExternalResources.add(href);
-					ctx.diagnostics.push({
-						severity: "warning",
-						source: "asset",
-						message: t("External stylesheet/resource blocked by offline Live Preview CSP: \"{url}\". Enable \"Allow external HTTPS resources in Live Preview\" in pfpdfdian settings to load it.", "ライブプレビューのオフライン設定で外部スタイルシートまたはリソース「{url}」の読み込みをブロックしました。読み込むには pfpdfdian の設定で「ライブプレビューで外部への HTTPS 通信を許可」を有効にしてください。", { url: href }),
-						line: location.line,
-						from: 0,
-						to: 0,
-						filePath: location.filePath,
-					});
-					return `<!-- pfpdf-blocked-external-link: ${safeCommentText(href)} -->`;
-				}
-				return fullTag;
-			}
-
-			if (!isStylesheet || isSpecialOrInlinedUrl(href)) {
-				return fullTag;
-			}
-
-			const resolved = resolveVaultRelativePath(baseDir, href);
-			if (!resolved) {
-				ctx.diagnostics.push({
-					severity: "warning",
-					source: "asset",
-					message: t("Local stylesheet path escapes Vault root and was skipped: \"{path}\".", "「{path}」は保管庫の外を指しているため、スタイルシートの読み込みを省略しました。", { path: href }),
-					line: location.line,
-					from: 0,
-					to: 0,
-					filePath: location.filePath,
-				});
-				return `<!-- pfpdf-invalid-local-style: ${safeCommentText(href)} -->`;
-			}
-
-			ctx.watchedLocalAssets.add(resolved);
-			const css = await ctx.options.reader.readText(resolved);
-			if (css === null) {
-				ctx.diagnostics.push({
-					severity: "warning",
-					source: "asset",
-					message: t("Local stylesheet not found in Vault: \"{path}\" (resolved to \"{resolved}\").", "保管庫にスタイルシート「{path}」が見つかりません。検索先は「{resolved}」です。", { path: href, resolved }),
-					line: location.line,
-					from: 0,
-					to: 0,
-					filePath: location.filePath,
-				});
-				return `<!-- pfpdf-missing-local-style: ${safeCommentText(resolved)} -->`;
-			}
-
-			ctx.shellHashEntries.set(`style:${resolved}`, fnv1aHash(css));
-			return `<style data-pfpdf-inlined-href="${escapeHtmlAttr(resolved)}">\n${escapeInlineStyle(css)}\n</style>`;
-		},
-	);
-
-	// 2. Handle <script src="...">...</script>
-	current = await replaceAsync(
-		current,
-		/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi,
-		async (match) => {
-			const fullTag = match[0];
-			const attrText = match[1] ?? "";
-			const attrs = parseTagAttributes(attrText);
-			const srcAttr = attrs.find((a) => a.name === "src");
-			if (!srcAttr || !srcAttr.value.trim()) {
-				return fullTag;
-			}
-			const src = srcAttr.value.trim();
-
-			if (isExternalUrl(src)) {
-				if (!ctx.options.allowExternalResources) {
-					ctx.blockedExternalResources.add(src);
-					ctx.diagnostics.push({
-						severity: "warning",
-						source: "asset",
-						message: t("External script blocked by offline Live Preview CSP: \"{url}\". Enable \"Allow external HTTPS resources in Live Preview\" in pfpdfdian settings to load it.", "ライブプレビューのオフライン設定で外部スクリプト「{url}」の読み込みをブロックしました。読み込むには pfpdfdian の設定で「ライブプレビューで外部への HTTPS 通信を許可」を有効にしてください。", { url: src }),
-						line: location.line,
-						from: 0,
-						to: 0,
-						filePath: location.filePath,
-					});
-					return `<!-- pfpdf-blocked-external-script: ${safeCommentText(src)} -->`;
-				}
-				return fullTag;
-			}
-
-			if (isSpecialOrInlinedUrl(src)) {
-				return fullTag;
-			}
-
-			const resolved = resolveVaultRelativePath(baseDir, src);
-			if (!resolved) {
-				ctx.diagnostics.push({
-					severity: "warning",
-					source: "asset",
-					message: t("Local script path escapes Vault root and was skipped: \"{path}\".", "「{path}」は保管庫の外を指しているため、スクリプトの読み込みを省略しました。", { path: src }),
-					line: location.line,
-					from: 0,
-					to: 0,
-					filePath: location.filePath,
-				});
-				return `<!-- pfpdf-invalid-local-script: ${safeCommentText(src)} -->`;
-			}
-
-			ctx.watchedLocalAssets.add(resolved);
-			const code = await ctx.options.reader.readText(resolved);
-			if (code === null) {
-				ctx.diagnostics.push({
-					severity: "warning",
-					source: "asset",
-					message: t("Local script not found in Vault: \"{path}\" (resolved to \"{resolved}\").", "保管庫にスクリプト「{path}」が見つかりません。検索先は「{resolved}」です。", { path: src, resolved }),
-					line: location.line,
-					from: 0,
-					to: 0,
-					filePath: location.filePath,
-				});
-				return `<!-- pfpdf-missing-local-script: ${safeCommentText(resolved)} -->`;
-			}
-
-			ctx.shellHashEntries.set(`script:${resolved}`, fnv1aHash(code));
-			const keptAttrs = attrs
-				.filter((a) => a.name !== "src")
-				.map((a) => a.raw)
-				.join(" ");
-			const prefix = keptAttrs ? ` ${keptAttrs}` : "";
-			return `<script${prefix} data-pfpdf-inlined-src="${escapeHtmlAttr(resolved)}">\n${escapeInlineScript(code)}\n</script>`;
-		},
-	);
-
-	// 3. Handle <img ... src="...">
-	current = await replaceAsync(current, /<img\b([^>]*?)(\/?)>/gi, async (match) => {
-		const fullTag = match[0];
-		const attrText = match[1] ?? "";
-		const selfClose = match[2] ?? "";
-		const attrs = parseTagAttributes(attrText);
-		const srcAttr = attrs.find((a) => a.name === "src");
-		if (!srcAttr || !srcAttr.value.trim()) {
-			return fullTag;
-		}
-		const src = srcAttr.value.trim();
-
-		if (isExternalUrl(src)) {
-			if (!ctx.options.allowExternalResources) {
-				ctx.blockedExternalResources.add(src);
-				ctx.diagnostics.push({
-					severity: "warning",
-					source: "asset",
-					message: t("External image blocked by offline Live Preview CSP: \"{url}\". Enable \"Allow external HTTPS resources in Live Preview\" in pfpdfdian settings to load it.", "ライブプレビューのオフライン設定で外部画像「{url}」の読み込みをブロックしました。読み込むには pfpdfdian の設定で「ライブプレビューで外部への HTTPS 通信を許可」を有効にしてください。", { url: src }),
-					line: location.line,
-					from: 0,
-					to: 0,
-					filePath: location.filePath,
-				});
-			}
-			return fullTag;
-		}
-
-		if (isSpecialOrInlinedUrl(src)) {
-			return fullTag;
-		}
-
-		const resolved = resolveVaultRelativePath(baseDir, src);
-		if (!resolved) {
-			return fullTag;
-		}
-
-		const dataUri = await inlineBinaryAsset(ctx, resolved, location);
-		if (!dataUri) {
-			return fullTag;
-		}
-
-		const nextAttrText =
-			attrText.slice(0, srcAttr.start) +
-			`src="${dataUri}"` +
-			attrText.slice(srcAttr.end);
-		return `<img${nextAttrText}${selfClose}>`;
+	if (!/<(?:link|script|img)\b/i.test(html)) return html;
+	const template = parsePreviewFragment(html);
+	let changed = false;
+	const warn = (message: string) => ctx.diagnostics.push({
+		severity: "warning", source: "asset", message, line: location.line,
+		from: 0, to: 0, filePath: location.filePath,
 	});
 
-	return current;
+	for (const element of previewElements(template.content, "link[href], script[src], img[src]")) {
+		if (element.namespaceURI !== "http://www.w3.org/1999/xhtml") continue;
+		const tag = element.localName;
+		const url = element.getAttribute(tag === "link" ? "href" : "src")?.trim();
+		if (!url || isSpecialOrInlinedUrl(url)) continue;
+		const doc = element.ownerDocument;
+
+		if (isExternalUrl(url)) {
+			if (ctx.options.allowExternalResources) continue;
+			ctx.blockedExternalResources.add(url);
+			if (tag === "img") {
+				warn(t("External image blocked by offline Live Preview CSP: \"{url}\". Enable \"Allow external HTTPS resources in Live Preview\" in pfpdfdian settings to load it.", "ライブプレビューのオフライン設定で外部画像「{url}」の読み込みをブロックしました。読み込むには pfpdfdian の設定で「ライブプレビューで外部への HTTPS 通信を許可」を有効にしてください。", { url }));
+				continue;
+			}
+			warn(tag === "link"
+				? t("External stylesheet/resource blocked by offline Live Preview CSP: \"{url}\". Enable \"Allow external HTTPS resources in Live Preview\" in pfpdfdian settings to load it.", "ライブプレビューのオフライン設定で外部スタイルシートまたはリソース「{url}」の読み込みをブロックしました。読み込むには pfpdfdian の設定で「ライブプレビューで外部への HTTPS 通信を許可」を有効にしてください。", { url })
+				: t("External script blocked by offline Live Preview CSP: \"{url}\". Enable \"Allow external HTTPS resources in Live Preview\" in pfpdfdian settings to load it.", "ライブプレビューのオフライン設定で外部スクリプト「{url}」の読み込みをブロックしました。読み込むには pfpdfdian の設定で「ライブプレビューで外部への HTTPS 通信を許可」を有効にしてください。", { url }));
+			element.replaceWith(doc.createComment(" pfpdf-blocked-external-" + tag + " "));
+			changed = true;
+			continue;
+		}
+
+		const resolved = resolveVaultRelativePath(baseDir, url);
+		if (tag === "img") {
+			if (resolved) {
+				const dataUri = await inlineBinaryAsset(ctx, resolved, location);
+				if (dataUri) {
+					element.setAttribute("src", dataUri);
+					changed = true;
+				}
+			}
+			continue;
+		}
+		const isStyle = tag === "link";
+		if (isStyle && !element.getAttribute("rel")?.toLowerCase().split(/\s+/).includes("stylesheet") &&
+			!/\.css(?:[?#].*)?$/i.test(url)) continue;
+
+		const kind = isStyle ? "style" : "script";
+		changed = true;
+		if (!resolved) {
+			warn(isStyle
+				? t("Local stylesheet path escapes Vault root and was skipped: \"{path}\".", "「{path}」は保管庫の外を指しているため、スタイルシートの読み込みを省略しました。", { path: url })
+				: t("Local script path escapes Vault root and was skipped: \"{path}\".", "「{path}」は保管庫の外を指しているため、スクリプトの読み込みを省略しました。", { path: url }));
+			element.replaceWith(doc.createComment(" pfpdf-invalid-local-" + kind + " "));
+			continue;
+		}
+
+		ctx.watchedLocalAssets.add(resolved);
+		const content = await ctx.options.reader.readText(resolved);
+		if (content === null) {
+			warn(isStyle
+				? t("Local stylesheet not found in Vault: \"{path}\" (resolved to \"{resolved}\").", "保管庫にスタイルシート「{path}」が見つかりません。検索先は「{resolved}」です。", { path: url, resolved })
+				: t("Local script not found in Vault: \"{path}\" (resolved to \"{resolved}\").", "保管庫にスクリプト「{path}」が見つかりません。検索先は「{resolved}」です。", { path: url, resolved }));
+			element.replaceWith(doc.createComment(" pfpdf-missing-local-" + kind + " "));
+			continue;
+		}
+
+		ctx.shellHashEntries.set(kind + ":" + resolved, fnv1aHash(content));
+		if (isStyle) {
+			const style = createHtmlElement(doc, "style");
+			style.setAttribute("data-pfpdf-inlined-href", resolved);
+			style.textContent = "\n" + escapeInlineStyle(content) + "\n";
+			element.replaceWith(style);
+		} else {
+			element.removeAttribute("src");
+			element.setAttribute("data-pfpdf-inlined-src", resolved);
+			element.textContent = "\n" + escapeInlineScript(content) + "\n";
+		}
+	}
+	return changed ? template.innerHTML : html;
 }
 
 function extractInnerBlockHtml(html: string): string {
@@ -520,6 +360,7 @@ export async function inlinePreviewAssets(
 		watchedLocalAssets: new Set<string>(),
 		blockedExternalResources: new Set<string>(),
 		shellHashEntries: new Map<string, string>(),
+		binaryFingerprints: new Map<string, string>(),
 		diagnostics: [...compiled.diagnostics],
 		passBinaryMemo: new Map<string, string | null>(),
 	};
@@ -592,6 +433,8 @@ export async function inlinePreviewAssets(
 		diagnostics: ctx.diagnostics,
 		hasScripts,
 		effectiveShellHash,
+		binaryAssetHash: fnv1aHash(JSON.stringify(Array.from(ctx.binaryFingerprints.keys()).sort()
+			.map(path => [path, ctx.binaryFingerprints.get(path)]))),
 		watchedLocalAssets: Array.from(ctx.watchedLocalAssets),
 		blockedExternalResources: Array.from(ctx.blockedExternalResources),
 	};

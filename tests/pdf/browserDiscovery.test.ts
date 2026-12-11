@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { browserLocations, discoverInstalledBrowsers } from "../../src/pdf/browserDiscovery";
 import { readPfpdfInstallation } from "../../src/pdf/pfpdfInstallation";
 import { readNodeArchitecture } from "../../src/pdf/nodeArchitecture";
-import { parseLocalCommand } from "../../src/pdf/pfpdfRunner";
+import { PfpdfRunner, resolveLocalCommand } from "../../src/pdf/pfpdfRunner";
 
 const platform = process.platform;
 const requireHere = createRequire(import.meta.url);
@@ -61,6 +61,17 @@ async function installation(version = "0.8.0", renderer = "11.5.0", puppeteer = 
 	return '"' + node + '" "' + launcher + '"';
 }
 
+async function installNpmShim(launcher: string) {
+	let from = requireHere;
+	for (const id of ["@pfnet-research/pfpdf/package.json", "@vivliostyle/cli/package.json", "@npmcli/arborist", "bin-links"]) {
+		from = createRequire(from.resolve(id));
+	}
+	const cmdShim = from("cmd-shim") as (source: string, dest: string) => Promise<void>;
+	const shim = path.join(root, "pfpdf");
+	await cmdShim(launcher, shim);
+	return shim;
+}
+
 beforeEach(async () => { root = await fs.mkdtemp(path.join(os.tmpdir(), "pfpdf-browser-")); });
 afterEach(async () => { await fs.rm(root, { recursive: true, force: true }); });
 
@@ -89,8 +100,15 @@ describe("browser discovery", () => {
 		const result = await discoverInstalledBrowsers('"' + shim + '"', current);
 		const install = await readPfpdfInstallation(shim);
 		expect(install?.declaredLauncher).toBe(true);
+		if (platform === "win32" && (await fs.readFile(shim, "utf8")).includes("@SET \"NODE_PATH=")) {
+			const inherited = path.join(root, "existing node modules");
+			const resolved = await resolveLocalCommand('"' + shim + '"', { ...process.env, NODE_PATH: inherited });
+			const paths = resolved.env.NODE_PATH?.split(path.delimiter) ?? [];
+			expect(paths.slice(0, -1).some(dir => path.basename(dir) === "node_modules")).toBe(true);
+			expect(paths.at(-1)).toBe(inherited);
+		}
 		const adjacent = path.join(path.dirname(shim), platform === "win32" ? "node.exe" : "node");
-		const node = await fs.access(adjacent).then(() => adjacent, () => parseLocalCommand('node "' + install!.launcher + '"').command);
+		const node = await fs.access(adjacent).then(() => adjacent, async () => (await resolveLocalCommand('node "' + install!.launcher + '"')).command);
 		const arch = await readNodeArchitecture(node);
 		expect(result.defaultStatus).toBe(arch && browserLocations({ ...current, arch }).managed ? "missing" : "unknown");
 	});
@@ -119,20 +137,14 @@ describe("browser discovery", () => {
 		await installation();
 		const launcher = path.join(root, "node_modules", "@pfnet-research", "pfpdf", "dist", "launcher.js");
 		await put(launcher, "#!/usr/bin/env node\nthrow Error('discovery executed the CLI')");
-		// Generate the same shims as npm's bin-links dependency for this temporary global prefix.
-		let from = requireHere;
-		for (const id of ["@pfnet-research/pfpdf/package.json", "@vivliostyle/cli/package.json", "@npmcli/arborist", "bin-links"]) {
-			from = createRequire(from.resolve(id));
-		}
-		const cmdShim = from("cmd-shim") as (source: string, dest: string) => Promise<void>;
-		const shim = path.join(root, "pfpdf");
-		await cmdShim(launcher, shim);
+		const shim = await installNpmShim(launcher);
 		const batch = shim + ".cmd";
 		expect((await readPfpdfInstallation(batch))?.declaredLauncher).toBe(true);
 		expect((await readPfpdfInstallation(shim))?.declaredLauncher).toBe(true);
 		const selected = platform === "win32" ? batch : shim;
 		const adjacent = path.join(root, platform === "win32" ? "node.exe" : "node");
 		await putNode(adjacent);
+		if (platform === "win32") expect((await resolveLocalCommand('"' + batch + '"')).command).toBe(await fs.realpath(adjacent));
 		expect((await discoverInstalledBrowsers('"' + selected + '"', host())).defaultStatus).toBe("missing");
 		const npm = await fs.readFile(batch, "utf8");
 		for (const custom of [npm.replace(" %*", ' --browser-path "custom" %*'), "@call other.cmd\r\n" + npm,
@@ -143,6 +155,17 @@ describe("browser discovery", () => {
 		await put(adjacent, "custom runtime of unknown architecture");
 		await put(batch, npm);
 		expect((await discoverInstalledBrowsers('"' + selected + '"', host())).defaultStatus).toBe("unknown");
+	});
+
+	it.runIf(platform === "win32")("runs diagnostics through the Node entry point declared by a global npm installation", async () => {
+		await installation();
+		const launcher = path.join(root, "node_modules", "@pfnet-research", "pfpdf", "dist", "launcher.js");
+		await put(launcher, "#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify(process.argv.slice(1)))");
+		const shim = await installNpmShim(launcher);
+		const result = await new PfpdfRunner().runDoctor('"' + shim + '.cmd" --host-fonts', root);
+		expect(result.success).toBe(true);
+		expect(path.basename(result.command).toLowerCase()).toBe("node.exe");
+		expect(JSON.parse(result.stdout)).toEqual([await fs.realpath(launcher), "--doctor", "--host-fonts"]);
 	});
 
 	it("returns unknown for a custom wrapper, malformed command, or unapproved runtime", async () => {

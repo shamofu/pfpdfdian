@@ -255,7 +255,7 @@ export default class PfpdfdianPlugin
 
 		const { pfpdfCommand, browserPath, extraArgs } = this.settings;
 		try {
-			validatePdfBuildSettings(pfpdfCommand, browserPath, extraArgs);
+			await validatePdfBuildSettings(pfpdfCommand, browserPath, extraArgs);
 		} catch (err) {
 			new Notice(err instanceof Error ? err.message : String(err));
 			return null;

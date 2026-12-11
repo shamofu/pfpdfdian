@@ -33,6 +33,9 @@ describe("projectScope", () => {
 			"docs/report/01_intro.md",
 		);
 		expect(normalizeVaultPath("./note.md")).toBe("note.md");
+		expect(normalizeVaultPath(" ././\\日本語//note.md/// ")).toBe("日本語/note.md");
+		expect(normalizeVaultPath("/".repeat(8192))).toBe("");
+		expect(normalizeVaultPath("reports/" + "chapter/".repeat(2048))).toBe("reports/" + "chapter/".repeat(2047) + "chapter");
 
 		expect(getParentFolder("docs/report/01_intro.md")).toBe("docs/report");
 		expect(getParentFolder("docs\\日本語フォルダ\\01_intro.md")).toBe(

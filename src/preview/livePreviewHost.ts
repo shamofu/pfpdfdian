@@ -6,6 +6,7 @@ import type { InlinedPreviewDocument } from "./assetInliner";
 import { computePreviewUpdatePlan } from "./blockDiff";
 import {
 	buildPreviewSrcdoc,
+	stripUserScripts,
 	type HostToIframeMessage,
 	type IframeToHostMessage,
 } from "./iframeBridge";
@@ -283,7 +284,8 @@ export class LivePreviewHost {
 				this.postToIframe({
 					type: "pfpdf:patch",
 					instanceId: this.instanceId,
-					ops: plan.ops,
+					ops: this.enableScripts ? plan.ops : plan.ops.map(op =>
+						op.block ? { ...op, block: { ...op.block, html: stripUserScripts(op.block.html) } } : op),
 				});
 			}
 			return;

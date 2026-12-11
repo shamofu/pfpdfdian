@@ -182,6 +182,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  '@vivliostyle/cli>@bluwy/giget-core': 0.1.7
   '@vivliostyle/cli>dompurify': ^3.5.0
   '@vivliostyle/cli>fast-xml-parser': ^5.12.1
   '@vivliostyle/cli>puppeteer-core': 25.13.0
@@ -307,8 +308,8 @@ packages:
     resolution: {integrity: sha512-qehxGkRj55h/ff8EMaJ+cYhyaKlHIxqYDn682wQD7RNp9UujOQsHog2uS0r2vzr4pW+sXf90NeeayjcNaX3fFg==}
     engines: {node: '>=6.9.0'}
 
-  '@bluwy/giget-core@0.1.3':
-    resolution: {integrity: sha512-uaotVah5dR0l45KiyHjkjMLID165GtMZ53kJ7+0w9JX2f+F/h3eTT3sd0csjJUVaak1brPbqSb7e4eB2mBnRKg==}
+  '@bluwy/giget-core@0.1.7':
+    resolution: {integrity: sha512-6XG8TZt8DVYLuGDVSpFJaSMlNowOg5RGecvWbKvlgMoqVbztUAQ3AcWq6oZ5DoCnTzNAPcO7rhkwt8ZVgrS7CQ==}
     engines: {node: '>=18'}
 
   '@braintree/sanitize-url@7.1.2':
@@ -5393,9 +5394,9 @@ snapshots:
 
   '@babel/helper-validator-identifier@7.29.7': {}
 
-  '@bluwy/giget-core@0.1.3':
+  '@bluwy/giget-core@0.1.7':
     dependencies:
-      tar: 7.5.24
+      modern-tar: 0.7.7
 
   '@braintree/sanitize-url@7.1.2': {}
 
@@ -6535,7 +6536,7 @@ snapshots:
   '@vivliostyle/cli@11.5.0(bare-buffer@3.7.3)(supports-color@7.2.0)(typescript@5.9.3)(vite@8.3.8(@types/node@22.20.7)(esbuild@0.28.2)(yaml@2.9.1))(yaml@2.9.1)':
     dependencies:
       '@babel/code-frame': 7.26.2
-      '@bluwy/giget-core': 0.1.3
+      '@bluwy/giget-core': 0.1.7
       '@clack/core': 1.0.0-alpha.6
       '@clack/prompts': 1.0.0-alpha.6
       '@humanwhocodes/momoa': 3.3.8

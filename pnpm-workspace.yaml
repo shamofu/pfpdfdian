@@ -3,6 +3,7 @@ allowBuilds:
 
 # pfpdf is tested with pnpm; its published npm overrides do not apply here.
 overrides:
+  '@vivliostyle/cli>@bluwy/giget-core': 0.1.7
   '@vivliostyle/cli>dompurify': ^3.5.0
   '@vivliostyle/cli>fast-xml-parser': ^5.12.1
   '@vivliostyle/cli>puppeteer-core': 25.13.0

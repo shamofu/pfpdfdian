@@ -102,10 +102,10 @@ describe("buildPfpdfCliArgs", () => {
 		expect(buildPfpdfCliArgs({ ...req, showProgress: false })).not.toContain("--log-level");
 	});
 
-	it("directs users to discovery when no browser is set and rechecks a saved path on each build", () => {
+	it("directs users to discovery when no browser is set and rechecks a saved path on each build", async () => {
 		const req = { inputPath: "note.md", outputPath: "note.pdf" };
 		expect(() => buildPfpdfCliArgs(req)).toThrow(/Settings → pfpdfdian → Chromium executable path.*Find installed browsers…/);
-		expect(() => validatePdfBuildSettings("missing-pfpdf", "", "")).toThrow(/Find installed browsers…/);
+		await expect(validatePdfBuildSettings("missing-pfpdf", "", "")).rejects.toThrow(/Find installed browsers…/);
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfpdf-selected-browser-"));
 		const browserPath = path.join(dir, "browser.exe");
 		try {
@@ -387,6 +387,23 @@ describe("PfpdfRunner", () => {
 		expect(JSON.parse(legacy.stdout)).toEqual(["--doctor", "--browser-path", process.execPath]);
 	});
 
+	it.runIf(process.platform === "win32").each(["cmd", "bat"])("rejects a custom .%s before building or running diagnostics", async ext => {
+		const request = testBuild();
+		const launcher = path.join(request.cwd, "pfpdf." + ext);
+		fs.writeFileSync(launcher, "@echo custom wrapper\r\n");
+		const command = '"' + launcher + '"';
+		const outputPath = path.join(request.cwd, "out", "file.pdf");
+		const runner = new PfpdfRunner();
+		await expect(validatePdfBuildSettings(command, request.browserPath, "")).rejects.toThrow(/JavaScript wrapper/);
+		const build = await runner.build({ ...request, command, outputPath });
+		const doctor = await runner.runDoctor(command, request.cwd);
+		for (const result of [build, doctor]) {
+			expect(result.exitCode).toBeNull();
+			expect(result.error).toMatch(/unrecognized Windows batch launcher/i);
+		}
+		expect(fs.existsSync(path.dirname(outputPath))).toBe(false);
+	});
+
 	it("preserves saved command options and streams doctor output with the same local browser", async () => {
 		const cli = localScript("process.stdout.write(JSON.stringify(process.argv.slice(2)));");
 		const command = cli + ' --host-fonts --browser-path "' + process.execPath + '"';
@@ -450,13 +467,7 @@ describe("PfpdfRunner", () => {
 
 		let commandStr: string;
 		if (process.platform === "win32") {
-			const wrapperCmd = path.join(tmpDir, "my pfpdf & runner.cmd");
-			fs.writeFileSync(
-				wrapperCmd,
-				`@echo off\r\n"${process.execPath}" "${echoJs}" %*\r\n`,
-				"utf8",
-			);
-			commandStr = `"${wrapperCmd}"`;
+			commandStr = `"${process.execPath}" "${echoJs}"`;
 		} else {
 			const wrapperSh = path.join(tmpDir, "my pfpdf runner.sh");
 			fs.writeFileSync(
@@ -551,6 +562,21 @@ describe("PfpdfRunner", () => {
 		expect(res.cancelled).toBe(false);
 		expect(res.error).toBeTruthy();
 		expect(runner.isRunning()).toBe(false);
+	});
+
+	it.skipIf(process.platform === "win32").each(["cancel", "timeout"])("finishes a POSIX %s when the child keeps running after SIGTERM", { timeout: 12_000 }, async action => {
+		const runner = new PfpdfRunner();
+		const command = localScript("process.on('SIGTERM', () => {}); process.stdout.write('ready'); setTimeout(() => process.exit(1), 8000);");
+		const request = testBuild();
+		const result = await runner.build({ ...request, command, timeoutMs: action === "timeout" ? 2000 : undefined }, {
+			onStdout: () => { if (action === "cancel") runner.cancel(); },
+		});
+		expect(result.stdout).toBe("ready");
+		expect(result.signal).toBe("SIGKILL");
+		expect(result.cancelled).toBe(action === "cancel");
+		expect(result.classification).toMatch(action === "cancel" ? /cancelled/i : /timed out/i);
+		expect(runner.isRunning()).toBe(false);
+		expect((await runner.build({ ...request, command: localScript("process.exit(0);") })).success).toBe(true);
 	});
 
 	it("resolves bare 'pfpdf' via PATH and classifies exit code 2 as MathJax/content error", async () => {

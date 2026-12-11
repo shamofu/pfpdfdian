@@ -57,6 +57,7 @@ function createInlinedDoc(
 		...base,
 		shellHash: "shell-1",
 		effectiveShellHash: "eff-shell-1",
+		binaryAssetHash: "images-1",
 		pageSize: "A4",
 		diagnostics: [],
 		hasScripts: true,
@@ -370,6 +371,39 @@ describe("LivePreviewHost", () => {
 	afterEach(() => {
 		document.body.innerHTML = "";
 		vi.useRealTimers();
+	});
+
+	it("applies the same script policy to initial HTML and outgoing block patches", () => {
+		const container = document.body.appendChild(document.createElement("div"));
+		const host = new LivePreviewHost({
+			container, enableScripts: false, allowExternalResources: false,
+			liveDebounceMs: 0, scriptDebounceMs: 0,
+		});
+		try {
+			const markup = '<textarea><script>example</script></textarea><template><script type="application/json">{}</script></template>';
+			const doc = createInlinedDoc();
+			doc.blocks[0] = { ...doc.blocks[0], html: markup };
+			host.update(doc);
+			const frame = host.getIframe();
+			const page = new DOMParser().parseFromString(frame.srcdoc, "text/html");
+			const initial = page.querySelector('[data-pfpdf-block-id="blk-0"]')!;
+			expect(initial.querySelector("textarea")?.value).toBe("<script>example</script>");
+			expect(initial.querySelector("template")?.content.querySelector("script")).toBeNull();
+			const id = /var INSTANCE_ID = "([^"]+)";/.exec(frame.srcdoc)![1];
+			window.dispatchEvent(new MessageEvent("message", {
+				origin: "null", source: frame.contentWindow, data: { type: "pfpdf:ready", instanceId: id },
+			}));
+			const post = vi.spyOn(frame.contentWindow!, "postMessage");
+			const block = { ...doc.blocks[0], html: markup + "<p>Updated</p>", hash: "updated" };
+			host.update({ ...doc, blocks: [block, ...doc.blocks.slice(1)] }, { immediate: true });
+			expect(post).toHaveBeenCalledWith(expect.objectContaining({
+				type: "pfpdf:patch", ops: [expect.objectContaining({ block: expect.objectContaining({
+					html: initial.innerHTML + "<p>Updated</p>",
+				}) })],
+			}), "*");
+		} finally {
+			host.destroy();
+		}
 	});
 
 	it("applies zoom and page navigation without reloading the iframe", () => {

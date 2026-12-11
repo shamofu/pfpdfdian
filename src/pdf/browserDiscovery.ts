@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isExecutableFile, isLocalAbsolutePath, parseLocalCommand } from "./pfpdfRunner";
-import { readPfpdfInstallation } from "./pfpdfInstallation";
+import { isExecutableFile, resolveLocalCommand } from "./pfpdfRunner";
+import { isLocalAbsolutePath, readPfpdfInstallation } from "./pfpdfInstallation";
 import { readNodeArchitecture } from "./nodeArchitecture";
 
 export interface BrowserCandidate {
@@ -117,7 +117,7 @@ async function matchesPackage(file: string, name: string, version: string) {
 async function rendererArchitecture(command: string) {
 	try {
 		const env = localCommandEnvironment();
-		const parsed = parseLocalCommand(command, env);
+		const parsed = await resolveLocalCommand(command, env);
 		const installation = await readPfpdfInstallation(parsed.baseArgs[0] ?? parsed.command);
 		if (!installation?.declaredLauncher || installation.version !== "0.8.0") return;
 		// Resolve from the user's selected pfpdf package, exactly as its renderer does.
@@ -127,12 +127,13 @@ async function rendererArchitecture(command: string) {
 		if (!isLocalAbsolutePath(puppeteer) || !await matchesPackage(path.resolve(path.dirname(puppeteer), "../package.json"), "@puppeteer/browsers", "3.2.2")) return;
 		let node = parsed.command;
 		if (!parsed.baseArgs.length) {
-			// npm/pnpm shims prefer the adjacent Node; the Unix entry's env shebang uses PATH.
-			const adjacent = installation.shimDirectory && path.join(installation.shimDirectory, process.platform === "win32" ? "node.exe" : "node");
+			if (process.platform === "win32") return;
+			// A Unix shim prefers its adjacent Node. A direct env shebang uses PATH.
+			const adjacent = installation.shimDirectory && path.join(installation.shimDirectory, "node");
 			if (adjacent && isExecutableFile(adjacent)) node = adjacent;
 			else {
-				if (!adjacent && (process.platform === "win32" || !(await fs.readFile(installation.launcher, "utf8")).startsWith("#!/usr/bin/env node\n"))) return;
-				node = parseLocalCommand('node "' + installation.launcher + '"', env).command;
+				if (!adjacent && !(await fs.readFile(installation.launcher, "utf8")).startsWith("#!/usr/bin/env node\n")) return;
+				node = (await resolveLocalCommand('node "' + installation.launcher + '"', env)).command;
 			}
 		}
 		const executable = await fs.realpath(node);
