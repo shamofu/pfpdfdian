@@ -29,6 +29,16 @@ const EXPECTED_COMMANDS = [
 	"pfpdfdian:run-doctor",
 ];
 
+function waitForPluginReady(page, timeout) {
+	// Obsidian exposes the instance while loadSettings() is still pending.
+	// The plugin registers this command after loading settings and adding its tab.
+	return page.waitForFunction(
+		() => Boolean(globalThis.app?.commands?.commands?.["pfpdfdian:run-doctor"]),
+		undefined,
+		{ timeout },
+	);
+}
+
 async function bounded(promise, timeoutMs, description) {
 	let timer;
 	try {
@@ -260,6 +270,8 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 		"live-pages-wide-dark.png",
 		"pdf-pages.png",
 		"failure.png",
+		"japanese-browser-picker.json",
+		"japanese-browser-picker.png",
 	]) {
 		await rm(join(resultsDir, name), { force: true });
 	}
@@ -402,23 +414,16 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 		const trust = page.getByRole("button", {
 			name: /^(Trust author and enable plugins|作成者を信頼しプラグインを有効化)$/,
 		});
+		const pluginReady = waitForPluginReady(page, 90_000);
 		await Promise.race([
 			trust.waitFor({ state: "visible", timeout: 90_000 }),
-			page.waitForFunction(
-				() => Boolean(globalThis.app?.plugins?.plugins?.pfpdfdian),
-				undefined,
-				{ timeout: 90_000 },
-			),
+			pluginReady,
 		]);
 		const trustClicked = await trust.isVisible();
 		if (trustClicked) {
 			await trust.click();
 		}
-		await page.waitForFunction(
-			() => Boolean(globalThis.app?.plugins?.plugins?.pfpdfdian),
-			undefined,
-			{ timeout: 90_000 },
-		);
+		await pluginReady;
 		if (trustClicked) {
 			await page
 				.waitForFunction(
@@ -1119,8 +1124,8 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 		await recordCheck("japanese-plugin-interface", async () => {
 			await page.evaluate(() => localStorage.setItem("language", "ja"));
 			await page.reload({ waitUntil: "commit" });
-			await page.waitForFunction(() => Boolean(globalThis.app?.plugins?.plugins?.pfpdfdian));
-			await checkJapaneseBrowserPicker(page, browserCache, root);
+			await waitForPluginReady(page, 30_000);
+			await checkJapaneseBrowserPicker(page, browserCache, root, resultsDir);
 			await checkJapaneseBuild(page, root, selectedBrowser);
 			return "Opened Japanese settings and disclosure, selected a cached browser with a wrapped, left-aligned path, and built a PDF with the original CLI output.";
 		});

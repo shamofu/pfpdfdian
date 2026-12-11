@@ -155,7 +155,25 @@ export async function checkSavedBrowser(page, browserPath) {
 	}
 }
 
-export async function checkJapaneseBrowserPicker(page, browserCache, root) {
+function readPickerCommands(page) {
+	return page.evaluate(async () => {
+		const plugin = globalThis.app.plugins.plugins.pfpdfdian;
+		const persisted = await plugin.loadData();
+		return {
+			currentCommand: plugin.settings.pfpdfCommand,
+			persistedCommand: persisted?.pfpdfCommand ?? null,
+		};
+	});
+}
+
+function readPickerState(modal) {
+	return modal.evaluateAll(([element]) => element ? {
+		status: element.querySelector('[role="status"]')?.textContent ?? null,
+		candidatePaths: [...element.querySelectorAll(".pfpdfdian-browser-candidate small")].map(path => path.textContent),
+	} : null);
+}
+
+export async function checkJapaneseBrowserPicker(page, browserCache, root, resultsDir) {
 	// This executable-shaped fixture exercises discovery and persistence. It is
 	// never launched. The offline build test exercises an actual browser.
 	const fixture = join(browserCache, "chrome", process.platform === "linux"
@@ -164,22 +182,33 @@ export async function checkJapaneseBrowserPicker(page, browserCache, root) {
 	await mkdir(dirname(fixture), { recursive: true });
 	await writeFile(fixture, "", { mode: 0o755 });
 	const command = `"${process.execPath}" "${join(root, "node_modules/@pfnet-research/pfpdf/dist/launcher.js")}"`;
-	await page.evaluate(async command => {
-		const plugin = globalThis.app.plugins.plugins.pfpdfdian;
-		Object.assign(plugin.settings, { pfpdfCommand: command, browserPath: "", extraArgs: "" });
-		await plugin.saveSettings();
-		globalThis.app.setting.open();
-		globalThis.app.setting.openTabById("pfpdfdian");
-	}, command);
+	const pickerModal = p => p.locator(".modal").filter({ has: p.locator(".pfpdfdian-browser-candidates") });
+	let activeWindow = page;
+	let commands = { currentCommand: null, persistedCommand: null };
+	let pickerState = { status: null, candidatePaths: [] };
 	try {
+		await page.evaluate(async command => {
+			const plugin = globalThis.app.plugins.plugins.pfpdfdian;
+			Object.assign(plugin.settings, { pfpdfCommand: command, browserPath: "", extraArgs: "" });
+			await plugin.saveSettings();
+			globalThis.app.setting.open();
+			globalThis.app.setting.openTabById("pfpdfdian");
+		}, command);
 		const find = p => p.getByRole("button", { name: /^インストール済みのブラウザーを探す/ });
-		const settings = await windowShowing(page, find);
-		await settings.getByText("pfpdf コマンド", { exact: true }).first().waitFor();
-		await find(settings).click();
-		const picker = await windowShowing(page, p => p.getByText("インストール済みのブラウザー", { exact: true }));
-		const path = picker.getByText(fixture, { exact: true });
-		await path.waitFor();
-		const card = picker.getByRole("button").filter({ has: path });
+		activeWindow = await windowShowing(page, find);
+		await activeWindow.getByText("pfpdf コマンド", { exact: true }).first().waitFor();
+		commands = await readPickerCommands(page);
+		assert.equal(commands.currentCommand, command, "The active pfpdf command changed before opening the Japanese picker.");
+		assert.equal(commands.persistedCommand, command, "The persisted pfpdf command differs from the Japanese picker fixture.");
+		await find(activeWindow).click();
+		activeWindow = await windowShowing(page, pickerModal);
+		const picker = pickerModal(activeWindow);
+		await picker.getByText("インストール済みのブラウザー", { exact: true }).waitFor();
+		await picker.getByRole("status").filter({ hasText: /\S/, hasNotText: "インストール済みのブラウザーを確認中…" }).waitFor();
+		pickerState = await readPickerState(picker) ?? pickerState;
+		assert.equal(pickerState.status, "pfpdf の既定のブラウザーが見つかりました。", "The Japanese picker did not find the fixture's managed browser.");
+		assert.ok(pickerState.candidatePaths.includes(fixture), `Expected the Japanese picker to list ${fixture}. Candidates: ${JSON.stringify(pickerState.candidatePaths)}`);
+		const card = picker.getByRole("button").filter({ has: activeWindow.getByText(fixture, { exact: true }) });
 		const geometry = await card.evaluate(button => {
 			const modal = button.closest(".modal");
 			modal.style.width = "300px";
@@ -203,7 +232,22 @@ export async function checkJapaneseBrowserPicker(page, browserCache, root) {
 			"Every wrapped path line must align with the browser name and fit inside its button.");
 		await card.click();
 		await waitSaved(page, "browserPath", fixture);
-	} finally {
-		await page.evaluate(() => globalThis.app.setting.close());
+	} catch (error) {
+		const screenshot = activeWindow.isClosed() ? page : activeWindow;
+		await Promise.allSettled([
+			screenshot.screenshot({ path: join(resultsDir, "japanese-browser-picker.png"), timeout: 5000 }),
+			(async () => {
+				const state = await readPickerState(pickerModal(screenshot)).catch(() => null);
+				const actualCommands = await readPickerCommands(page).catch(() => commands);
+				const report = {
+					error: String(error), expectedPath: fixture, expectedCommand: command,
+					...actualCommands, ...(state ?? pickerState),
+				};
+				await writeFile(join(resultsDir, "japanese-browser-picker.json"), JSON.stringify(report, null, 2));
+			})(),
+		]);
+		await page.evaluate(() => globalThis.app.setting.close()).catch(() => {});
+		throw error;
 	}
+	await page.evaluate(() => globalThis.app.setting.close());
 }
