@@ -144,6 +144,18 @@ export default class PfpdfdianPlugin
 		return fallback ? resolveTemplateArg(fallback, vaultRoot, cwd) : undefined;
 	}
 
+	public async setLivePreviewScripts(enabled: boolean): Promise<boolean> {
+		this.settings.enableScriptsInLivePreview = enabled;
+		for (const view of this.getOpenPreviewViews()) view.syncLivePreviewOptions();
+		try {
+			await this.saveSettings();
+			return true;
+		} catch {
+			new Notice(t("Could not save the Live Preview script setting. The change may be lost on restart.", "ライブプレビューのスクリプト実行設定を保存できませんでした。再起動すると変更が失われる可能性があります。"));
+			return false;
+		}
+	}
+
 	public notifySettingsChanged(target?: DocumentTarget): void {
 		for (const view of this.getOpenPreviewViews()) {
 			if (!target || view.showsDocument(target)) view.syncSettingsFromPlugin();
@@ -439,12 +451,11 @@ export default class PfpdfdianPlugin
 			id: "toggle-scripts",
 			name: t("Toggle Live Preview Script Execution", "ライブプレビューでのスクリプト実行を切り替える"),
 			callback: async () => {
-				this.settings.enableScriptsInLivePreview =
-					!this.settings.enableScriptsInLivePreview;
-				await this.saveSettings();
-				this.notifySettingsChanged();
+				const enabled = !this.settings.enableScriptsInLivePreview;
+				const saved = await this.setLivePreviewScripts(enabled);
+				if (!saved || this.settings.enableScriptsInLivePreview !== enabled) return;
 				new Notice(
-					this.settings.enableScriptsInLivePreview
+					enabled
 						? t("Live Preview <script> execution enabled.", "ライブプレビューでのスクリプト実行を有効にしました。")
 						: t("Live Preview <script> execution disabled.", "ライブプレビューでのスクリプト実行を無効にしました。"),
 				);

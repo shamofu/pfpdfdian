@@ -14,6 +14,7 @@ import { checkBrowserPicker, checkJapaneseBrowserPicker, checkSavedBrowser } fro
 import { checkBuildLog, checkJapaneseBuild } from "./build-log.mjs";
 import { checkFolderDocument } from "./folder-document.mjs";
 import { checkChapterLifecycle } from "./chapter-lifecycle.mjs";
+import { checkScriptSync } from "./preview-scripts.mjs";
 import { prepareProbe } from "./run.mjs";
 import { checkOfflinePdf, checkTemplateNetwork, installedBrowserPath, startOfflineProxy } from "./policy-checks.mjs";
 
@@ -747,6 +748,7 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 		});
 
 		await recordCheck("disabled-document-scripts", async () => {
+			await bounded(checkScriptSync(page), 45_000, "synchronizing script execution across two previews");
 			await page.evaluate(() => globalThis.app.commands.executeCommandById("pfpdfdian:toggle-scripts"));
 			const frame = page.frameLocator("iframe.pfpdf-live-iframe");
 			await frame.getByText("pending", { exact: true }).first().waitFor({ state: "attached" });
@@ -770,7 +772,7 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 			const controls = page.locator(".pfpdfdian-preview-container").first();
 			await checkPageLayout(controls, frame.locator(".pfpdf-page-canvas[data-page-number]"),
 				controls.locator(".pfpdfdian-live-pane"), async () => {});
-			return "Document scripts stayed disabled across a full load and a block patch; preview page navigation remained active.";
+			return "Both previews followed the script setting. Scripts stayed disabled across reloads and a block patch, and page navigation remained active.";
 		});
 
 		await recordCheck("paginated-editor-preview-sync", async () => {
@@ -1003,10 +1005,14 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 
 		// 4c. Editing assistance is enabled only while preview is open for the file
 		await recordCheck("preview-only-editing-assistance", async () => {
-			// Ensure Sample.md is active and preview is open -> embedded script highlight should be active
 			await page.evaluate(() => {
 				const leaf = globalThis.__pfpdfE2eMdLeaf;
 				globalThis.app.workspace.setActiveLeaf(leaf, { focus: true });
+				const editor = leaf.view.editor;
+				const line = editor.getValue().split("\n").indexOf("<script>");
+				if (line < 0) throw new Error("Expected a script in Sample.md");
+				const pos = { line, ch: 0 };
+				editor.scrollIntoView({ from: pos, to: pos }, true);
 			});
 
 			await page.waitForFunction(() => {

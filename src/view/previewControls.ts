@@ -16,7 +16,7 @@ interface ControlActions {
 	setTemplate(template: SavedTemplate | null): void;
 	chooseLocalTemplate(): void;
 	togglePin(): void;
-	toggleScripts(): void;
+	setScripts(enabled: boolean): void;
 	toggleSync(): void;
 	rerun(): void;
 	editFrontMatter(): void;
@@ -56,11 +56,11 @@ function selectControl(parent: HTMLElement, label: string, values: readonly [str
 	return select;
 }
 
-function checkbox(parent: HTMLElement, label: string, toggle: () => void): HTMLInputElement {
+function checkbox(parent: HTMLElement, label: string, toggle: (checked: boolean) => void): HTMLInputElement {
 	const row = parent.createEl("label", { cls: "pfpdfdian-option-row" });
 	row.createSpan({ text: label });
 	const input = row.createEl("input", { type: "checkbox" });
-	input.addEventListener("change", toggle);
+	input.addEventListener("change", () => toggle(input.checked));
 	return input;
 }
 
@@ -178,7 +178,7 @@ export class PreviewControls extends Component {
 		const options = this.panel(this.more, t("Preview options", "プレビューのオプション"));
 		this.pin = checkbox(options, t("Pin preview", "プレビューを固定"), () => actions.togglePin());
 		this.sync = checkbox(options, t("Sync scrolling", "スクロールを同期"), () => actions.toggleSync());
-		this.scripts = checkbox(options, t("Run scripts", "スクリプトを実行"), () => actions.toggleScripts());
+		this.scripts = checkbox(options, t("Run scripts", "スクリプトを実行"), enabled => actions.setScripts(enabled));
 		const commands = options.createDiv({ cls: "pfpdfdian-option-commands" });
 		const command = (label: string, action: () => void) => button(commands, label, () => {
 			this.dismiss(true);

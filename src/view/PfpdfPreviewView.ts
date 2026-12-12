@@ -61,6 +61,7 @@ export interface PfpdfPreviewPluginHost {
 	getTemplateArgument(target: DocumentTarget, vaultRoot: string, cwd: string): string | undefined;
 	canFollowFile(view: PfpdfPreviewView, file: TFile): boolean;
 	notifySettingsChanged(target?: DocumentTarget): void;
+	setLivePreviewScripts(enabled: boolean): Promise<boolean>;
 	folderScopeChanged(folder: string, origin: PfpdfPreviewView): void;
 	saveSettings(): Promise<void>;
 	getEditorDiagnosticsForFiles(
@@ -231,7 +232,7 @@ export class PfpdfPreviewView extends ItemView {
 				this.pinned = !this.pinned;
 				this.syncToolbarState();
 			},
-			toggleScripts: () => void this.toggleScripts(),
+			setScripts: enabled => void this.plugin.setLivePreviewScripts(enabled),
 			toggleSync: () => void this.toggleSyncScroll(),
 			rerun: () => this.rerunScripts(),
 			editFrontMatter: () => this.openFrontMatterForCurrentScope(),
@@ -369,9 +370,8 @@ export class PfpdfPreviewView extends ItemView {
 		this.liveHost?.rerunScripts();
 	}
 
-	public syncSettingsFromPlugin(): void {
+	public syncLivePreviewOptions(): void {
 		const settings = this.plugin.settings;
-		this.templateCache.clear();
 		this.liveHost?.setOptions({
 			enableScripts: settings.enableScriptsInLivePreview,
 			allowExternalResources: settings.allowExternalResourcesInLivePreview,
@@ -379,6 +379,12 @@ export class PfpdfPreviewView extends ItemView {
 			scriptDebounceMs: settings.scriptDebounceMs,
 		});
 		this.syncToolbarState();
+	}
+
+	public syncSettingsFromPlugin(): void {
+		const settings = this.plugin.settings;
+		this.templateCache.clear();
+		this.syncLivePreviewOptions();
 		if (this.boundFile) {
 			const target = resolveDocumentTarget(this.boundFile.path, settings.defaultBuildScope, settings.folderScopes);
 			if (this.showsDocument(target)) void this.refreshPreview({ immediate: false });
@@ -558,16 +564,6 @@ export class PfpdfPreviewView extends ItemView {
 		if (!this.boundFile) this.clearDeletedTarget();
 		this.plugin.folderScopeChanged(folderPath, this);
 		await this.plugin.saveSettings().catch(() => new Notice(t("Could not save the folder build scope.", "フォルダーのビルド対象を保存できませんでした。")));
-	}
-
-	private async toggleScripts(): Promise<void> {
-		this.plugin.settings.enableScriptsInLivePreview =
-			!this.plugin.settings.enableScriptsInLivePreview;
-		await this.plugin.saveSettings();
-		this.liveHost?.setOptions({
-			enableScripts: this.plugin.settings.enableScriptsInLivePreview,
-		});
-		this.syncToolbarState();
 	}
 
 	private async toggleSyncScroll(): Promise<void> {
@@ -814,6 +810,8 @@ export class PfpdfPreviewView extends ItemView {
 		this.boundScopeFiles.clear();
 		this.sourceInputs.clear();
 		this.latestSourceHash = "";
+		this.lastSyncedCursorKey = "";
+		this.liveHost?.clearDocument();
 		this.watchedLocalAssets.clear();
 		this.watchedBibFiles.clear();
 		this.templateCache.clear();

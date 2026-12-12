@@ -373,6 +373,59 @@ describe("LivePreviewHost", () => {
 		vi.useRealTimers();
 	});
 
+	it("applies a pending edit once when the script setting changes", () => {
+		vi.useFakeTimers();
+		const host = new LivePreviewHost({
+			container: document.body, enableScripts: true, allowExternalResources: false,
+			liveDebounceMs: 50, scriptDebounceMs: 250,
+		});
+		try {
+			const frame = host.getIframe();
+			host.update(createInlinedDoc());
+			expect(frame.srcdoc).toContain("from-js");
+			host.update(createInlinedDoc({ title: "Pending edit" }), { forceFullReload: true });
+
+			host.setOptions({ enableScripts: false });
+			const disabled = frame.srcdoc;
+			expect(disabled).toContain("Pending edit");
+			expect(disabled).not.toContain("from-js");
+			vi.advanceTimersByTime(250);
+			expect(frame.srcdoc).toBe(disabled);
+
+			host.rerunScripts();
+			expect(frame.srcdoc).not.toContain("from-js");
+			host.setOptions({ enableScripts: true });
+			expect(frame.srcdoc).toContain("from-js");
+		} finally {
+			host.destroy();
+		}
+	});
+
+	it("cannot replay a removed document or its queued edit when scripts are enabled again", () => {
+		vi.useFakeTimers();
+		const host = new LivePreviewHost({
+			container: document.body, enableScripts: false, allowExternalResources: false,
+			liveDebounceMs: 50, scriptDebounceMs: 250,
+		});
+		try {
+			const frame = host.getIframe();
+			host.update(createInlinedDoc());
+			host.update(createInlinedDoc({ title: "Queued edit" }), { forceFullReload: true });
+			host.clearDocument();
+			host.setOptions({ enableScripts: true });
+			host.rerunScripts();
+			vi.advanceTimersByTime(250);
+			expect(frame.srcdoc).toBe("");
+			expect(host.getLastDocument()).toBeNull();
+
+			host.update(createInlinedDoc({ title: "New note" }));
+			expect(frame.srcdoc).toContain("New note");
+			expect(frame.srcdoc).toContain("from-js");
+		} finally {
+			host.destroy();
+		}
+	});
+
 	it("applies the same script policy to initial HTML and outgoing block patches", () => {
 		const container = document.body.appendChild(document.createElement("div"));
 		const host = new LivePreviewHost({

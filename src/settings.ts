@@ -20,6 +20,7 @@ export { DEFAULT_SETTINGS, mergeSettings, type PfpdfdianSettings };
 export interface PfpdfSettingsPluginHost extends Plugin {
 	settings: PfpdfdianSettings;
 	notifySettingsChanged(): void;
+	setLivePreviewScripts(enabled: boolean): Promise<boolean>;
 	runDoctorDiagnostics(): Promise<PfpdfBuildResult>;
 }
 
@@ -150,6 +151,9 @@ export class PfpdfdianSettingTab extends PluginSettingTab {
 
 	public override async setControlValue(key: string, value: unknown): Promise<void> {
 		switch (key) {
+			case "enableScriptsInLivePreview":
+				if (typeof value === "boolean") await this.plugin.setLivePreviewScripts(value);
+				return;
 			case "liveDebounceMs":
 			case "scriptDebounceMs": {
 				if (typeof value !== "string") return;

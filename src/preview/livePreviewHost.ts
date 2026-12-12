@@ -140,6 +140,20 @@ export class LivePreviewHost {
 		this.postToIframe({ type: "pfpdf:jump-page", instanceId: this.instanceId, page });
 	}
 
+	clearDocument(): void {
+		if (this.destroyed) return;
+		this.cancelDebounce();
+		this.pendingDoc = null;
+		this.renderedDoc = null;
+		this.iframeReady = false;
+		this.instanceId = createInstanceId();
+		this.lastScrollState = null;
+		this.pendingScrollRestore = null;
+		this.pendingForwardSync = null;
+		this.pendingPage = null;
+		this.iframe.srcdoc = "";
+	}
+
 	update(
 		doc: InlinedPreviewDocument,
 		opts: { immediate?: boolean; forceFullReload?: boolean } = {},
@@ -148,11 +162,7 @@ export class LivePreviewHost {
 			return;
 		}
 		this.pendingDoc = doc;
-
-		if (this.debounceTimer !== null) {
-			this.hostWindow.clearTimeout(this.debounceTimer);
-			this.debounceTimer = null;
-		}
+		this.cancelDebounce();
 
 		const plan = opts.forceFullReload
 			? ({ kind: "full" } as const)
@@ -187,10 +197,7 @@ export class LivePreviewHost {
 		if (!target) {
 			return;
 		}
-		if (this.debounceTimer !== null) {
-			this.hostWindow.clearTimeout(this.debounceTimer);
-			this.debounceTimer = null;
-		}
+		this.cancelDebounce();
 		this.commitUpdate(target, true);
 	}
 
@@ -246,12 +253,7 @@ export class LivePreviewHost {
 			this.scriptDebounceMs = Math.max(0, patch.scriptDebounceMs);
 		}
 
-		if (requiresReload) {
-			const target = this.pendingDoc ?? this.renderedDoc;
-			if (target) {
-				this.commitUpdate(target, true);
-			}
-		}
+		if (requiresReload) this.rerunScripts();
 	}
 
 	destroy(): void {
@@ -259,14 +261,17 @@ export class LivePreviewHost {
 			return;
 		}
 		this.destroyed = true;
-		if (this.debounceTimer !== null) {
-			this.hostWindow.clearTimeout(this.debounceTimer);
-			this.debounceTimer = null;
-		}
+		this.cancelDebounce();
 		this.hostWindow.removeEventListener("message", this.boundHandleMessage);
 		this.iframe.remove();
 		this.renderedDoc = null;
 		this.pendingDoc = null;
+	}
+
+	private cancelDebounce(): void {
+		if (this.debounceTimer === null) return;
+		this.hostWindow.clearTimeout(this.debounceTimer);
+		this.debounceTimer = null;
 	}
 
 	private commitUpdate(
