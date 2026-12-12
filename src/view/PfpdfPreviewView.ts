@@ -12,7 +12,8 @@ import {
 	renderMath,
 } from "obsidian";
 import { type BibEntry, parseBibtex } from "../core/bibtex";
-import { collectDocument, type SourceFileInput } from "../core/collector";
+import { collectDocument, comparePfpdfFilenames, type SourceFileInput } from "../core/collector";
+import { mergeFolderFrontMatter, parseFrontMatter } from "../core/frontmatter";
 import type { PreviewPageState, PreviewZoom } from "../core/previewZoom";
 import { fnv1aHash } from "../core/hash";
 import {
@@ -179,6 +180,21 @@ export class PfpdfPreviewView extends ItemView {
 
 	public getBoundScopeFiles(): ReadonlySet<string> {
 		return this.boundScopeFiles;
+	}
+
+	public async getCitationEntries(file: TFile, content: string): Promise<BibEntry[]> {
+		const target = this.documentTarget;
+		if (!target || !this.isFileBound(file.path)) return [];
+
+		const baseDir = getParentFolder(file.path);
+		const inputs = await this.collectSourceInputs(
+			file, target.scope, baseDir, { path: file.path, content }, this.sourceInputs,
+		);
+		const chapters = inputs
+			.sort((a, b) => comparePfpdfFilenames(a.path, b.path))
+			.map(input => parseFrontMatter(input.content));
+		const frontMatter = target.scope === "folder" ? mergeFolderFrontMatter(chapters) : chapters[0];
+		return (await this.loadBibEntries(baseDir, frontMatter.fields.bibliography)).entries;
 	}
 
 	public override async onOpen(): Promise<void> {
@@ -692,6 +708,7 @@ export class PfpdfPreviewView extends ItemView {
 					if (!this.isFileBound(norm) || this.sourceInputs.get(norm) === saved) return;
 				}
 
+				if (isBoundMd) this.sourceInputs.delete(norm);
 				void this.refreshPreview({ immediate: false });
 			}),
 		);
@@ -1078,7 +1095,8 @@ export class PfpdfPreviewView extends ItemView {
 		activeFile: TFile,
 		scope: BuildScope,
 		folderPath: string,
-		activeEditorContent?: { path: string; content: string },
+		activeEditorContent?: SourceFileInput,
+		previousInputs?: ReadonlyMap<string, string>,
 	): Promise<SourceFileInput[]> {
 		// Prefer unsaved buffers for chapters in this document.
 		const liveBufferByPath = new Map<string, string>();
@@ -1108,11 +1126,8 @@ export class PfpdfPreviewView extends ItemView {
 		const inputs: SourceFileInput[] = [];
 		for (const tfile of targetFiles) {
 			const norm = normalizeVaultPath(tfile.path);
-			const liveText = liveBufferByPath.get(norm);
-			const content =
-				liveText !== undefined
-					? liveText
-					: await this.app.vault.cachedRead(tfile);
+			const content = liveBufferByPath.get(norm) ?? previousInputs?.get(norm)
+				?? await this.app.vault.cachedRead(tfile);
 			inputs.push({ path: norm, content });
 		}
 		return inputs;
@@ -1139,16 +1154,16 @@ export class PfpdfPreviewView extends ItemView {
 			if (!(abstractFile instanceof TFile)) continue;
 
 			const cached = this.bibCache.get(resolved);
+			const { mtime } = abstractFile.stat;
 			let parsed: BibEntry[];
-			if (cached && cached.mtime === abstractFile.stat.mtime) {
+			if (cached && cached.mtime === mtime) {
 				parsed = cached.entries;
 			} else {
 				const raw = await this.app.vault.cachedRead(abstractFile);
 				parsed = parseBibtex(raw);
-				this.bibCache.set(resolved, {
-					mtime: abstractFile.stat.mtime,
-					entries: parsed,
-				});
+				if (abstractFile.stat.mtime === mtime && this.bibCache.get(resolved) === cached) {
+					this.bibCache.set(resolved, { mtime, entries: parsed });
+				}
 			}
 
 			for (const entry of parsed) {

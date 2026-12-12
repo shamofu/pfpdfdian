@@ -1,6 +1,5 @@
 import type { App, Editor, EditorSuggestContext, TFile } from "obsidian";
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_SETTINGS } from "../../src/core/settings";
 import { PfpdfEditorSuggest } from "../../src/editor/pfpdfSuggest";
 
 function createMockEditor(doc: string): Editor {
@@ -44,7 +43,7 @@ function makeFile(filePath: string): TFile {
 describe("PfpdfEditorSuggest — preview-bound gating", () => {
 	it("accepts the highlighted suggestion on plain Tab only when a choice is available", () => {
 		const suggest = new PfpdfEditorSuggest({} as App, {
-			getSettings: () => ({ ...DEFAULT_SETTINGS }),
+			getCitationEntries: async () => [],
 			isPreviewBound: () => true,
 		});
 		const register = vi.mocked(suggest.scope.register);
@@ -68,7 +67,7 @@ describe("PfpdfEditorSuggest — preview-bound gating", () => {
 	it("triggers and returns suggestions only for preview-bound .md files", async () => {
 		let boundFile: string | null = null;
 		const suggest = new PfpdfEditorSuggest({} as App, {
-			getSettings: () => ({ ...DEFAULT_SETTINGS }),
+			getCitationEntries: async () => [],
 			isPreviewBound: (fp) => fp === boundFile,
 		});
 
@@ -113,7 +112,7 @@ describe("PfpdfEditorSuggest — preview-bound gating", () => {
 	it("closes active suggest popup when its file is unbound from preview", () => {
 		let bound = true;
 		const suggest = new PfpdfEditorSuggest({} as App, {
-			getSettings: () => ({ ...DEFAULT_SETTINGS }),
+			getCitationEntries: async () => [],
 			isPreviewBound: () => bound,
 		});
 

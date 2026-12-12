@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
+async function checkFolderCitation(page, frame, path) {
+	await page.evaluate(path => {
+		const { workspace } = globalThis.app;
+		const leaf = workspace.getLeavesOfType("markdown").find(item => item.view.file?.path === path);
+		workspace.setActiveLeaf(leaf, { focus: true });
+		const editor = leaf.view.editor;
+		editor.setCursor({ line: editor.lastLine(), ch: editor.getLine(editor.lastLine()).length });
+		editor.focus();
+	}, path);
+	await page.keyboard.insertText(" See \\cite{chap");
+	const selected = page.locator(".pfpdf-suggest-item.is-selected .pfpdf-suggest-label");
+	await selected.waitFor({ timeout: 5_000 });
+	assert.equal(await selected.textContent(), "chapter2026");
+	await page.keyboard.press("Tab");
+	await page.keyboard.insertText("}");
+	await frame.locator('a.pfpdf-citation[href="#pfpdf-ref-chapter2026"]').waitFor({ state: "attached" });
+}
+
 export async function checkChapterLifecycle(page, root) {
 	const folder = "Chapter lifecycle";
 	const invalidTheme = "Incomplete lifecycle theme";
@@ -18,7 +36,8 @@ export async function checkChapterLifecycle(page, root) {
 		await vault.createFolder(folder);
 		await vault.createFolder(invalidTheme);
 		await vault.create(first, "# First chapter\n\nLifecycle first.");
-		await vault.create(second, "---\ntemplate: academic\ntitle: Later chapter title\n---\n# Second chapter");
+		await vault.create("chapter-refs.bib", "@book{chapter2026, title={Shared references}}\n");
+		await vault.create(second, "---\ntemplate: academic\ntitle: Later chapter title\nbibliography: ../chapter-refs.bib\n---\n# Second chapter");
 	}, { folder, invalidTheme, first, second, command: `"${process.execPath}" "${join(root, "node_modules/@pfnet-research/pfpdf/dist/launcher.js")}"` });
 
 	const preview = page.locator(".pfpdfdian-preview-container").first();
@@ -69,6 +88,7 @@ export async function checkChapterLifecycle(page, root) {
 	await target.filter({ hasText: "Folder · " + folder }).waitFor();
 	await frame.locator(".notebook-cover").waitFor({ state: "attached" });
 	assert.equal(await template.inputValue(), "notebook");
+	await checkFolderCitation(page, frame, first);
 	await preview.getByRole("button", { name: "Release folder document" }).click();
 	await frame.locator(".book-cover").waitFor({ state: "attached" });
 	assert.equal(await template.inputValue(), "book");
@@ -126,5 +146,5 @@ export async function checkChapterLifecycle(page, root) {
 	await blocks(replacement).first().waitFor({ state: "attached" });
 	await frame.locator(".notebook-cover").waitFor({ state: "attached" });
 	assert.equal(await template.inputValue(), "notebook");
-	return "Restored distinct file selections after release and the folder selection after reopen. Verified one collection per sibling rename, first/last deletion, recovery after renaming an empty pinned folder, and the missing-template explanation.";
+	return "Completed and rendered a citation from another chapter. Restored distinct file selections after release and the folder selection after reopen. Verified one collection per sibling rename, first/last deletion, recovery after renaming an empty pinned folder, and the missing-template explanation.";
 }

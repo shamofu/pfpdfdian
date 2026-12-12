@@ -6,16 +6,9 @@ import {
 	EditorSuggest,
 	type EditorSuggestContext,
 	type EditorSuggestTriggerInfo,
-	TFile,
+	type TFile,
 } from "obsidian";
-import { type BibEntry, parseBibtex } from "../core/bibtex";
-import { parseFrontMatter } from "../core/frontmatter";
-import {
-	getParentFolder,
-	normalizeVaultPath,
-	resolveProjectScope,
-} from "../core/projectScope";
-import type { PfpdfdianSettings } from "../core/settings";
+import type { BibEntry } from "../core/bibtex";
 import { analyzeCursorContext, type CursorContext } from "./htmlContext";
 import {
 	buildSuggestionsForContext,
@@ -24,33 +17,9 @@ import {
 } from "./suggestProvider";
 
 export interface PfpdfSuggestDeps {
-	getSettings: () => PfpdfdianSettings;
+	getCitationEntries: (file: TFile, content: string) => Promise<BibEntry[]>;
 	/** Returns true while the Markdown file is actively bound to an open PfpdfPreviewView. */
 	isPreviewBound: (filePath: string) => boolean;
-}
-
-interface CachedBibFile {
-	mtime: number;
-	entries: BibEntry[];
-}
-
-function resolveRelativeVaultPath(baseDir: string, relPath: string): string {
-	const cleaned = relPath.replace(/\\/g, "/").trim();
-	if (cleaned.startsWith("/")) {
-		return normalizeVaultPath(cleaned);
-	}
-	const baseParts = baseDir ? normalizeVaultPath(baseDir).split("/") : [];
-	const relParts = cleaned.split("/");
-	const combined = [...baseParts];
-	for (const part of relParts) {
-		if (!part || part === ".") continue;
-		if (part === "..") {
-			if (combined.length > 0) combined.pop();
-		} else {
-			combined.push(part);
-		}
-	}
-	return combined.join("/");
 }
 
 function mightHaveMultiLineOpenTag(editor: Editor, lineNum: number): boolean {
@@ -71,7 +40,6 @@ function mightHaveMultiLineOpenTag(editor: Editor, lineNum: number): boolean {
 
 export class PfpdfEditorSuggest extends EditorSuggest<SuggestionCandidate> {
 	private readonly deps: PfpdfSuggestDeps;
-	private readonly bibCache = new Map<string, CachedBibFile>();
 	private lastContext: {
 		offset: number;
 		ctx: CursorContext;
@@ -168,7 +136,7 @@ export class PfpdfEditorSuggest extends EditorSuggest<SuggestionCandidate> {
 
 		let bibEntries: BibEntry[] | undefined;
 		if (ctx.kind === "citation") {
-			bibEntries = await this.resolveBibEntriesForFile(context.file, doc);
+			bibEntries = await this.deps.getCitationEntries(file, doc);
 		}
 
 		return buildSuggestionsForContext(ctx, { bibEntries }).slice(0, this.limit);
@@ -236,88 +204,5 @@ export class PfpdfEditorSuggest extends EditorSuggest<SuggestionCandidate> {
 			case "citation":
 				return t("cite", "引用");
 		}
-	}
-
-	private async resolveBibEntriesForFile(
-		file: TFile | null,
-		activeDocContent: string,
-	): Promise<BibEntry[]> {
-		if (!file) return [];
-
-		const settings = this.deps.getSettings();
-		const resolution = resolveProjectScope(
-			file.path,
-			settings.defaultBuildScope,
-			settings.folderScopes,
-		);
-		const baseDir = getParentFolder(file.path);
-		let bibPaths: string[] = [];
-
-		// In folder scope, pfpdf loads front matter (including bibliography) from the first sorted .md file
-		if (resolution.scope === "folder" && resolution.folderPath) {
-			const folderPrefix = `${resolution.folderPath}/`;
-			const siblingMdFiles = this.app.vault
-				.getMarkdownFiles()
-				.filter((f) => {
-					const norm = normalizeVaultPath(f.path);
-					if (!norm.startsWith(folderPrefix)) return false;
-					const rest = norm.slice(folderPrefix.length);
-					return !rest.includes("/");
-				})
-				.sort((a, b) => a.name.localeCompare(b.name));
-
-			const firstFile = siblingMdFiles[0];
-			if (firstFile) {
-				const firstContent =
-					firstFile.path === file.path
-						? activeDocContent
-						: await this.app.vault.cachedRead(firstFile);
-				const firstFm = parseFrontMatter(firstContent);
-				if (firstFm.fields.bibliography) {
-					bibPaths = firstFm.fields.bibliography;
-				}
-			}
-		}
-
-		// Fall back to active file's own bibliography field
-		if (bibPaths.length === 0) {
-			const activeFm = parseFrontMatter(activeDocContent);
-			if (activeFm.fields.bibliography) {
-				bibPaths = activeFm.fields.bibliography;
-			}
-		}
-
-		if (bibPaths.length === 0) return [];
-
-		const seenKeys = new Set<string>();
-		const entries: BibEntry[] = [];
-
-		for (const relPath of bibPaths) {
-			const resolvedPath = resolveRelativeVaultPath(baseDir, relPath);
-			const abstractFile = this.app.vault.getAbstractFileByPath(resolvedPath);
-			if (!(abstractFile instanceof TFile)) continue;
-
-			const cached = this.bibCache.get(abstractFile.path);
-			let parsed: BibEntry[];
-			if (cached && cached.mtime === abstractFile.stat.mtime) {
-				parsed = cached.entries;
-			} else {
-				const content = await this.app.vault.cachedRead(abstractFile);
-				parsed = parseBibtex(content);
-				this.bibCache.set(abstractFile.path, {
-					mtime: abstractFile.stat.mtime,
-					entries: parsed,
-				});
-			}
-
-			for (const entry of parsed) {
-				if (!seenKeys.has(entry.key)) {
-					seenKeys.add(entry.key);
-					entries.push(entry);
-				}
-			}
-		}
-
-		return entries;
 	}
 }

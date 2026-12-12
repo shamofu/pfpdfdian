@@ -84,7 +84,8 @@ export default class PfpdfdianPlugin
 		});
 
 		this.editorSuggest = new PfpdfEditorSuggest(this.app, {
-			getSettings: () => this.settings,
+			getCitationEntries: (file, content) =>
+				this.findDocumentView(file)?.getCitationEntries(file, content) ?? Promise.resolve([]),
 			isPreviewBound: (filePath) => this.isPreviewBound(filePath),
 		});
 		this.registerEditorSuggest(this.editorSuggest);
