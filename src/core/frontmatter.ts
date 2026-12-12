@@ -1,39 +1,17 @@
 import { t } from "../i18n";
 import { isMap, isScalar, parseDocument } from "yaml";
-import type {
-	DiagnosticItem,
-	PfpdfDirection,
-	PfpdfPageSizePreset,
-	PfpdfTemplatePreset,
-} from "./types";
+import {
+	isPageSizePreset,
+	isPfpdfDirection,
+	isValidTemplateValue,
+	PFPDF_DIRECTIONS,
+	PFPDF_PAGE_SIZES,
+	PFPDF_TEMPLATE_PRESETS,
+	type PfpdfDirection,
+} from "./frontmatterPresets";
+import type { DiagnosticItem } from "./types";
 
-export const PFPDF_TEMPLATE_PRESETS: readonly PfpdfTemplatePreset[] = [
-	"default",
-	"academic",
-	"book",
-	"compact",
-	"notebook",
-	"pfn",
-	"technical",
-] as const;
-
-export const PFPDF_PAGE_SIZES: readonly PfpdfPageSizePreset[] = [
-	"A3",
-	"A4",
-	"A5",
-	"JIS-B4",
-	"JIS-B5",
-	"ISO-B4",
-	"ISO-B5",
-	"Letter",
-	"Legal",
-] as const;
-
-export const PFPDF_DIRECTIONS: readonly PfpdfDirection[] = [
-	"ltr",
-	"rtl",
-	"auto",
-] as const;
+export { isValidTemplateValue, PFPDF_DIRECTIONS, PFPDF_PAGE_SIZES, PFPDF_TEMPLATE_PRESETS };
 
 export const PFPDF_FRONTMATTER_KEYS = [
 	"title",
@@ -139,10 +117,6 @@ export interface FrontMatterValidationContext {
 	bibliographyExists?: (relPath: string) => boolean;
 }
 
-const TEMPLATE_PRESET_SET = new Set<string>(PFPDF_TEMPLATE_PRESETS);
-const PAGE_SIZE_SET = new Set<string>(PFPDF_PAGE_SIZES);
-const DIRECTION_SET = new Set<string>(PFPDF_DIRECTIONS);
-
 const CSS_LENGTH_TOKEN = "(?:\\d+(?:\\.\\d+)?)(?:mm|cm|in|pt|pc|px)";
 const CSS_PAGE_SIZE_RE = new RegExp(
 	`^${CSS_LENGTH_TOKEN}(?:\\s+${CSS_LENGTH_TOKEN})?$`,
@@ -216,8 +190,8 @@ function extractFields(data: Record<string, unknown>): PfpdfFrontMatterFields {
 	if (typeof data.confidential === "boolean") {
 		fields.confidential = data.confidential;
 	}
-	if (typeof data.dir === "string" && DIRECTION_SET.has(data.dir)) {
-		fields.dir = data.dir as PfpdfDirection;
+	if (isPfpdfDirection(data.dir)) {
+		fields.dir = data.dir;
 	}
 	if (typeof data.bibliography === "string") {
 		const trimmed = data.bibliography.trim();
@@ -235,10 +209,6 @@ function extractFields(data: Record<string, unknown>): PfpdfFrontMatterFields {
 	}
 
 	return fields;
-}
-
-export function isValidTemplateValue(value: string): boolean {
-	return TEMPLATE_PRESET_SET.has(value);
 }
 
 /** Chapters are supplied in pfPDF filename order. Blank properties are omitted during PDF staging. */
@@ -260,11 +230,11 @@ export function isValidPageSizeValue(value: string): boolean {
 	if (trimmed.length === 0) {
 		return false;
 	}
-	if (PAGE_SIZE_SET.has(trimmed)) {
+	if (isPageSizePreset(trimmed)) {
 		return true;
 	}
 	const orientedMatch = /^(\S+)\s+(portrait|landscape)$/i.exec(trimmed);
-	if (orientedMatch && PAGE_SIZE_SET.has(orientedMatch[1])) {
+	if (orientedMatch && isPageSizePreset(orientedMatch[1])) {
 		return true;
 	}
 	if (CSS_PAGE_SIZE_RE.test(trimmed)) {
@@ -552,10 +522,7 @@ export function validateFrontMatter(
 	// template
 	if (!isBlankFrontMatterValue(data.template)) {
 		const range = getKeyRange(parsed, "template");
-		if (
-			typeof data.template !== "string" ||
-			!isValidTemplateValue(data.template)
-		) {
+		if (!isValidTemplateValue(data.template)) {
 			diagnostics.push({
 				severity: "error",
 				source: "frontmatter",
@@ -590,7 +557,7 @@ export function validateFrontMatter(
 	// dir
 	if (!isBlankFrontMatterValue(data.dir)) {
 		const range = getKeyRange(parsed, "dir");
-		if (typeof data.dir !== "string" || !DIRECTION_SET.has(data.dir)) {
+		if (!isPfpdfDirection(data.dir)) {
 			diagnostics.push({
 				severity: "error",
 				source: "frontmatter",

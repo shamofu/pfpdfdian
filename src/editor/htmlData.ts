@@ -1,9 +1,12 @@
 import { t } from "../i18n";
-import type {
-	PfpdfDirection,
-	PfpdfPageSizePreset,
-	PfpdfTemplatePreset,
-} from "../core/types";
+import {
+	DEFAULT_PFPDF_DIRECTION,
+	DEFAULT_PFPDF_PAGE_SIZE,
+	DEFAULT_PFPDF_TEMPLATE,
+	PFPDF_DIRECTIONS,
+	PFPDF_PAGE_SIZES,
+	PFPDF_TEMPLATE_PRESETS,
+} from "../core/frontmatterPresets";
 
 export interface HtmlTagSpec {
 	name: string;
@@ -43,33 +46,13 @@ export interface PfpdfFrontMatterKeySpec {
 	defaultValue?: string;
 }
 
-export const PFPDF_TEMPLATE_OPTIONS: readonly PfpdfTemplatePreset[] = [
-	"default",
-	"academic",
-	"book",
-	"compact",
-	"notebook",
-	"pfn",
-	"technical",
-];
+function defaultFirst<T>(values: readonly T[], defaultValue: NoInfer<T>): readonly T[] {
+	return [defaultValue, ...values.filter(value => value !== defaultValue)];
+}
 
-export const PFPDF_PAGE_SIZE_OPTIONS: readonly PfpdfPageSizePreset[] = [
-	"A4",
-	"A3",
-	"A5",
-	"JIS-B4",
-	"JIS-B5",
-	"ISO-B4",
-	"ISO-B5",
-	"Letter",
-	"Legal",
-];
-
-export const PFPDF_DIR_OPTIONS: readonly PfpdfDirection[] = [
-	"auto",
-	"ltr",
-	"rtl",
-];
+export const PFPDF_TEMPLATE_OPTIONS = PFPDF_TEMPLATE_PRESETS;
+export const PFPDF_PAGE_SIZE_OPTIONS = defaultFirst(PFPDF_PAGE_SIZES, DEFAULT_PFPDF_PAGE_SIZE);
+export const PFPDF_DIR_OPTIONS = defaultFirst(PFPDF_DIRECTIONS, DEFAULT_PFPDF_DIRECTION);
 
 export const VOID_HTML_TAGS: ReadonlySet<string> = new Set([
 	"area",
@@ -497,14 +480,14 @@ export const PFPDF_FM_KEY_SPECS: readonly PfpdfFrontMatterKeySpec[] = [
 		description: () => t("Bundled pfpdf template preset", "pfpdf に付属するテンプレート"),
 		type: "enum",
 		enumValues: PFPDF_TEMPLATE_OPTIONS,
-		defaultValue: "default",
+		defaultValue: DEFAULT_PFPDF_TEMPLATE,
 	},
 	{
 		key: "page_size",
 		description: () => t("Page size preset or explicit CSS dimensions (e.g. 210mm 297mm)", "用紙サイズのプリセットまたは CSS で指定する寸法（例 210mm 297mm）"),
 		type: "enum",
 		enumValues: PFPDF_PAGE_SIZE_OPTIONS,
-		defaultValue: "A4",
+		defaultValue: DEFAULT_PFPDF_PAGE_SIZE,
 	},
 	{
 		key: "lang",
@@ -518,7 +501,7 @@ export const PFPDF_FM_KEY_SPECS: readonly PfpdfFrontMatterKeySpec[] = [
 		description: () => t("Document text direction", "文書の書字方向"),
 		type: "enum",
 		enumValues: PFPDF_DIR_OPTIONS,
-		defaultValue: "auto",
+		defaultValue: DEFAULT_PFPDF_DIRECTION,
 	},
 	{
 		key: "toc",

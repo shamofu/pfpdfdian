@@ -4,7 +4,13 @@ import * as path from "node:path";
 import postcss, { type AtRule } from "postcss";
 import parseValue from "postcss-value-parser";
 import { unescapeAll } from "markdown-it/lib/common/utils.mjs";
-import { isBlankFrontMatterValue, PFPDF_TEMPLATE_PRESETS, type ParsedFrontMatter } from "../core/frontmatter";
+import { isBlankFrontMatterValue, type ParsedFrontMatter } from "../core/frontmatter";
+import {
+	DEFAULT_PFPDF_TEMPLATE,
+	defaultPageSize,
+	isValidTemplateValue,
+	type PfpdfDirection,
+} from "../core/frontmatterPresets";
 import { fnv1aHash } from "../core/hash";
 import { scanHtmlDocument } from "../editor/htmlContext";
 import { parseCommandString, resolveWindowsExecutable, tokenizeCommandLine } from "../pdf/pfpdfRunner";
@@ -32,13 +38,11 @@ export interface TemplateSelection {
 	toc: boolean;
 	title?: string;
 	pageSize: string;
-	dir?: "ltr" | "rtl" | "auto";
+	dir?: PfpdfDirection;
 }
 
-const presets = new Set<string>(PFPDF_TEMPLATE_PRESETS);
-
 export function resolveTemplateArg(value: string, vaultRoot: string, cwd: string): string {
-	if (presets.has(value) || /^(?:https?:\/\/|git:\/\/|ssh:\/\/|git@|git::)/i.test(value) ||
+	if (isValidTemplateValue(value) || /^(?:https?:\/\/|git:\/\/|ssh:\/\/|git@|git::)/i.test(value) ||
 		value.endsWith(".git") || path.isAbsolute(value)) return value;
 	const local = path.resolve(cwd, value);
 	if (fs.existsSync(local)) return local;
@@ -74,22 +78,21 @@ export function selectPreviewTemplate(command: string, cwd: string, fm: ParsedFr
 		}
 	}
 	const preset = values.get("--template-preset");
-	if ((preset !== undefined && (!presets.has(preset) || values.has("--template"))) ||
+	if ((preset !== undefined && (!isValidTemplateValue(preset) || values.has("--template"))) ||
 		(flags.has("--cover") && flags.has("--no-cover")) || (flags.has("--toc") && flags.has("--no-toc"))) valid = false;
 	const slides = fm.data.slides === true;
 	const fmTemplate = fm.data.template;
-	const invalidDocumentTemplate = !isBlankFrontMatterValue(fmTemplate) &&
-		(typeof fmTemplate !== "string" || !presets.has(fmTemplate));
+	const invalidDocumentTemplate = !isBlankFrontMatterValue(fmTemplate) && !isValidTemplateValue(fmTemplate);
 	const invalidReason = invalidDocumentTemplate
 		? t("The document's template property accepts only bundled presets. Clear the property and select the custom template from the preview header or plugin settings.", "文書の template プロパティに指定できるのは付属のプリセットだけです。独自のテンプレートを使うには、このプロパティを空にして、プレビュー上部またはプラグイン設定で選んでください。")
 		: !valid ? t("The pfpdf template or build arguments are invalid or conflict with one another.", "pfpdf のテンプレートやビルド引数に誤り、または競合があります。") : undefined;
-	const template = values.get("--template-preset") ?? values.get("--template") ?? fm.fields.template ?? "default";
+	const template = values.get("--template-preset") ?? values.get("--template") ?? fm.fields.template ?? DEFAULT_PFPDF_TEMPLATE;
 	return {
 		command, cwd, vaultRoot, template: invalidReason ? "" : template, invalidReason, slides,
 		cover: flags.has("--cover") || (!flags.has("--no-cover") && fm.data.cover !== false),
 		toc: flags.has("--toc") || (!flags.has("--no-toc") && fm.fields.toc !== false),
 		title: values.get("--title"),
-		pageSize: fm.fields.page_size || (slides ? "960pt 540pt" : "A4"),
+		pageSize: fm.fields.page_size || defaultPageSize(slides),
 		dir: fm.fields.dir,
 	};
 }
@@ -292,7 +295,7 @@ export async function readPreviewTemplate(selection: TemplateSelection, files = 
 		if (!template) return { reason: selection.invalidReason ?? t("No template was selected.", "テンプレートが選択されていません。") };
 		if (/^git::/i.test(template)) return { reason: t("Git templates are fetched during PDF builds. Choose a local copy to use this template in Live Preview.", "Git テンプレートは PDF を作成するときに取得します。ライブプレビューで使うにはローカルのコピーを選んでください。") };
 		if (/^(?:https?:|ssh:|git:|git@)/i.test(template)) return { reason: t("pfPDF Git template sources start with git::. Choose a local directory for Live Preview.", "pfpdf の Git テンプレートの取得元は git:: で始まります。ライブプレビューではローカルのフォルダーを選んでください。") };
-		const bundled = presets.has(template);
+		const bundled = isValidTemplateValue(template);
 		const root = bundled || slides ? await findTemplateRoot(command, cwd, files) : undefined;
 		if ((bundled || slides) && !root) return { reason: t("Live Preview could not locate the installed pfpdf templates. Check the pfpdf command in settings.", "インストール済みの pfpdf テンプレートが見つかりません。設定で pfpdf コマンドを確認してください。") };
 		const requested = bundled ? path.join(root!, template) : path.resolve(cwd, template);

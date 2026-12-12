@@ -48,6 +48,17 @@ describe("templateStyles", () => {
 });
 
 describe("compileDocumentToPreview", () => {
+	it("keeps the same preview shell when implicit presets are written explicitly", async () => {
+		const path = "sample.md";
+		const compile = (properties: string) => {
+			const content = "---\ntitle: Report\n" + properties + "---\n# Intro";
+			return compileDocumentToPreview(collectDocument([{ path, content }], path, "file"));
+		};
+		const implicit = await compile("");
+		const explicit = await compile("template: default\npage_size: A4\ndir: auto\n");
+		expect(implicit.shellHash).toBe(explicit.shellHash);
+	});
+
 	it("recognizes pfpdf page breaks and preserves ordinary thematic rules", async () => {
 		const path = "sample.md";
 		const doc = collectDocument([{ path, content: "Before\n\n____\n\nAfter\n\n***\n\n_ _ _" }], path, "file");

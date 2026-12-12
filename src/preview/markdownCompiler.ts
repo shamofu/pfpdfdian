@@ -6,9 +6,14 @@ import {
 	mapCombinedLineToSource,
 	type CollectedDocument,
 } from "../core/collector";
-import { PFPDF_TEMPLATE_PRESETS } from "../core/frontmatter";
+import {
+	DEFAULT_PFPDF_DIRECTION,
+	DEFAULT_PFPDF_TEMPLATE,
+	defaultPageSize,
+	isValidTemplateValue,
+} from "../core/frontmatterPresets";
 import { fnv1aHash } from "../core/hash";
-import type { DiagnosticItem, PfpdfTemplatePreset } from "../core/types";
+import type { DiagnosticItem } from "../core/types";
 import { transformJapaneseEmphasis } from "./jaEmphasis";
 import { getTemplatePresetCss, inlineStylesFromHead, liveTemplateStyles } from "./templateStyles";
 import type { PreviewTemplateSource } from "./templateSource";
@@ -149,7 +154,6 @@ function getMermaidCache(
 	return cache;
 }
 
-const TEMPLATE_PRESET_SET = new Set<string>(PFPDF_TEMPLATE_PRESETS);
 const TITLE_LINE_BREAK = /<br\s*\/?>/gi;
 
 function escapeHtml(value: string): string {
@@ -785,7 +789,7 @@ function prepareTemplateShell(
 	for (const attribute of body.attributes) surface.setAttribute(attribute.name, attribute.value);
 	shell.setAttribute("data-pfpdf-template-html", "");
 	surface.setAttribute("data-pfpdf-template-body", "");
-	shell.setAttribute("dir", fields.dir ?? "auto");
+	shell.setAttribute("dir", fields.dir ?? DEFAULT_PFPDF_DIRECTION);
 	shell.setAttribute("lang", fields.lang ?? "ja");
 	while (body.firstChild) surface.appendChild(body.firstChild);
 	shell.appendChild(surface);
@@ -825,19 +829,13 @@ export async function compileDocumentToPreview(
 	const diagnostics: DiagnosticItem[] = [...doc.diagnostics];
 	const fields = doc.frontMatter.fields;
 
-	const rawTemplate = (
-		options.templateOverride?.trim() ||
-		fields.template?.trim() ||
-		"default"
-	);
-	const preset: PfpdfTemplatePreset = TEMPLATE_PRESET_SET.has(rawTemplate)
-		? (rawTemplate as PfpdfTemplatePreset)
-		: "default";
+	const rawTemplate = options.templateOverride?.trim() || fields.template?.trim() || DEFAULT_PFPDF_TEMPLATE;
+	const preset = isValidTemplateValue(rawTemplate) ? rawTemplate : DEFAULT_PFPDF_TEMPLATE;
 
 	const slides = doc.frontMatter.data.slides === true;
-	const pageSize = fields.page_size?.trim() || (slides ? "960pt 540pt" : "A4");
+	const pageSize = fields.page_size?.trim() || defaultPageSize(slides);
 	const lang = fields.lang?.trim() || "ja";
-	const dir = fields.dir || "auto";
+	const dir = fields.dir || DEFAULT_PFPDF_DIRECTION;
 
 	// Index BibTeX entries by key
 	const bibMap = new Map<string, BibEntry>();

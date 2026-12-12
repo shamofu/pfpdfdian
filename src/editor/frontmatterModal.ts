@@ -2,6 +2,13 @@ import { t } from "../i18n";
 import { type App, Modal, Notice, Setting, type TFile } from "obsidian";
 import { parseFrontMatter } from "../core/frontmatter";
 import {
+	DEFAULT_PFPDF_DIRECTION,
+	DEFAULT_PFPDF_PAGE_SIZE,
+	isPageSizePreset,
+	isPfpdfDirection,
+	isValidTemplateValue,
+} from "../core/frontmatterPresets";
+import {
 	PFPDF_DIR_OPTIONS,
 	PFPDF_PAGE_SIZE_OPTIONS,
 	PFPDF_TEMPLATE_OPTIONS,
@@ -47,9 +54,7 @@ function draftFromFrontMatter(
 
 	const rawPageSize =
 		typeof raw.page_size === "string" ? raw.page_size.trim() : "";
-	const isPresetPageSize = (PFPDF_PAGE_SIZE_OPTIONS as readonly string[]).includes(
-		rawPageSize,
-	);
+	const isPresetPageSize = isPageSizePreset(rawPageSize);
 
 	let logo = "";
 	if (raw.logo === false) {
@@ -89,11 +94,7 @@ function draftFromFrontMatter(
 			: "",
 		pageSizeCustom: rawPageSize && !isPresetPageSize ? rawPageSize : "",
 		lang: stringOrEmpty(raw.lang),
-		dir:
-			typeof raw.dir === "string" &&
-			(PFPDF_DIR_OPTIONS as readonly string[]).includes(raw.dir)
-				? raw.dir
-				: "",
+		dir: isPfpdfDirection(raw.dir) ? raw.dir : "",
 		toc,
 		confidential,
 		logo,
@@ -210,7 +211,7 @@ export class PfpdfFrontMatterModal extends Modal {
 					dd.addOption(preset, preset);
 				}
 				const existing = this.draft.templatePreset;
-				if (existing && !(PFPDF_TEMPLATE_OPTIONS as readonly string[]).includes(existing)) {
+				if (existing && !isValidTemplateValue(existing)) {
 					dd.addOption(existing, t("Unsupported value: {value}", "未対応の値（{value}）", { value: existing }));
 					dd.selectEl.options[dd.selectEl.options.length - 1].disabled = true;
 				}
@@ -242,7 +243,7 @@ export class PfpdfFrontMatterModal extends Modal {
 			.setName(t("Page size", "用紙サイズ"))
 			.setDesc(t("pfpdf page size preset or custom CSS dimensions", "pfpdf のプリセットを選ぶか、CSS の単位で寸法を指定します。"))
 			.addDropdown((dd) => {
-				dd.addOption("", t("(Not set / A4)", "未設定（A4）"));
+				dd.addOption("", t("(Not set / {size})", "未設定（{size}）", { size: DEFAULT_PFPDF_PAGE_SIZE }));
 				for (const size of PFPDF_PAGE_SIZE_OPTIONS) {
 					dd.addOption(size, size);
 				}
@@ -275,7 +276,7 @@ export class PfpdfFrontMatterModal extends Modal {
 			.setName(t("Text direction (dir)", "書字方向（dir）"))
 			.setDesc(t("Document text direction", "文書の文字を並べる方向"))
 			.addDropdown((dd) => {
-				dd.addOption("", t("(Not set / auto)", "未設定（auto）"));
+				dd.addOption("", t("(Not set / {dir})", "未設定（{dir}）", { dir: DEFAULT_PFPDF_DIRECTION }));
 				for (const dir of PFPDF_DIR_OPTIONS) {
 					dd.addOption(dir, dir);
 				}

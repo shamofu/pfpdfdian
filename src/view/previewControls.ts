@@ -1,5 +1,5 @@
 import { Component, setIcon } from "obsidian";
-import { PFPDF_TEMPLATE_PRESETS } from "../core/frontmatter";
+import { isValidTemplateValue, PFPDF_TEMPLATE_PRESETS } from "../core/frontmatterPresets";
 import type { SavedTemplate } from "../core/projectScope";
 import { parsePreviewZoomPercent, stepPreviewZoom, type PreviewPageState, type PreviewZoom } from "../core/previewZoom";
 import type { BuildScope } from "../core/types";
@@ -120,10 +120,7 @@ export class PreviewControls extends Component {
 				this.template.value = this.selectedTemplate;
 				actions.chooseLocalTemplate();
 			} else if (!value) actions.setTemplate(null);
-			else {
-				const name = PFPDF_TEMPLATE_PRESETS.find(preset => preset === value);
-				if (name) actions.setTemplate({ kind: "preset", name });
-			}
+			else if (isValidTemplateValue(value)) actions.setTemplate({ kind: "preset", name: value });
 		};
 		this.bar = parent.createDiv({ cls: "pfpdfdian-toolbar", attr: { role: "group", "aria-label": t("Preview controls", "プレビューの操作") } });
 		const modes = this.bar.createDiv({ cls: "pfpdfdian-mode-switch" });

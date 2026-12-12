@@ -1,9 +1,9 @@
 import postcss from "postcss";
 import parseValue from "postcss-value-parser";
 import { createHtmlElement } from "../core/dom";
+import { DEFAULT_PFPDF_PAGE_SIZE, type PfpdfPageSizePreset, type PfpdfTemplatePreset } from "../core/frontmatterPresets";
 import { hasUnsupportedPageMargins } from "./templateMarginSupport";
 import { measurementProbeCss } from "./templateMeasurement";
-import type { PfpdfTemplatePreset } from "../core/types";
 
 export interface PageDimensions {
 	width: string;
@@ -13,15 +13,11 @@ export interface PageDimensions {
 	label: string;
 }
 
-interface PresetPageSpec {
-	label: string;
-	width: string;
-	height: string;
-	widthMm: number;
-	heightMm: number;
-}
+type PresetPageSizes = {
+	[Size in PfpdfPageSizePreset as Lowercase<Size>]: PageDimensions & { label: Size };
+};
 
-const STANDARD_PAGE_SIZES: Record<string, PresetPageSpec> = {
+const STANDARD_PAGE_SIZES: Record<string, PageDimensions> = {
 	a3: { label: "A3", width: "297mm", height: "420mm", widthMm: 297, heightMm: 420 },
 	a4: { label: "A4", width: "210mm", height: "297mm", widthMm: 210, heightMm: 297 },
 	a5: { label: "A5", width: "148mm", height: "210mm", widthMm: 148, heightMm: 210 },
@@ -31,7 +27,9 @@ const STANDARD_PAGE_SIZES: Record<string, PresetPageSpec> = {
 	"iso-b5": { label: "ISO-B5", width: "176mm", height: "250mm", widthMm: 176, heightMm: 250 },
 	letter: { label: "Letter", width: "8.5in", height: "11in", widthMm: 215.9, heightMm: 279.4 },
 	legal: { label: "Legal", width: "8.5in", height: "14in", widthMm: 215.9, heightMm: 355.6 },
-};
+} satisfies PresetPageSizes;
+
+const DEFAULT_PAGE_DIMENSIONS = STANDARD_PAGE_SIZES[DEFAULT_PFPDF_PAGE_SIZE.toLowerCase()];
 
 const CSS_LENGTH_RE = /^(\d+(?:\.\d+)?)(mm|cm|in|pt|px)$/i;
 
@@ -55,7 +53,7 @@ function toMillimeters(value: number, unit: string): number {
 export function resolvePageDimensions(pageSize: string): PageDimensions {
 	const trimmed = (pageSize ?? "").trim();
 	if (!trimmed) {
-		return { ...STANDARD_PAGE_SIZES.a4 };
+		return { ...DEFAULT_PAGE_DIMENSIONS };
 	}
 
 	const parts = trimmed.split(/\s+/);
@@ -97,7 +95,7 @@ export function resolvePageDimensions(pageSize: string): PageDimensions {
 		}
 	}
 
-	return { ...STANDARD_PAGE_SIZES.a4 };
+	return { ...DEFAULT_PAGE_DIMENSIONS };
 }
 
 const LIVE_PAGE_CSS = `${measurementProbeCss}

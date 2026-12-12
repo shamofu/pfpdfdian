@@ -2,27 +2,7 @@ export type BuildScope = "file" | "folder";
 
 export type PdfOutputMode = "temp" | "alongside" | "custom";
 
-export type PfpdfTemplatePreset =
-	| "default"
-	| "academic"
-	| "book"
-	| "compact"
-	| "notebook"
-	| "pfn"
-	| "technical";
-
-export type PfpdfDirection = "ltr" | "rtl" | "auto";
-
-export type PfpdfPageSizePreset =
-	| "A3"
-	| "A4"
-	| "A5"
-	| "JIS-B4"
-	| "JIS-B5"
-	| "ISO-B4"
-	| "ISO-B5"
-	| "Letter"
-	| "Legal";
+export type { PfpdfDirection, PfpdfPageSizePreset, PfpdfTemplatePreset } from "./frontmatterPresets";
 
 export type DiagnosticSeverity = "error" | "warning" | "info";
 

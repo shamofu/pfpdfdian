@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BibEntry } from "../../src/core/bibtex";
+import { PFPDF_DIRECTIONS, PFPDF_PAGE_SIZES, PFPDF_TEMPLATE_PRESETS } from "../../src/core/frontmatter";
 import { analyzeCursorContext } from "../../src/editor/htmlContext";
 import { setLanguage } from "../../src/i18n";
 import {
@@ -124,19 +125,24 @@ describe("suggestProvider — buildSuggestionsForContext", () => {
 		const keyItems = buildSuggestionsForContext(ctxKey);
 		expect(keyItems[0]?.label).toBe("template");
 
-		const docTpl = "---\ntemplate: \n---\n";
-		const ctxTpl = analyzeCursorContext(docTpl, docTpl.indexOf(": ") + 2);
-		const tplItems = buildSuggestionsForContext(ctxTpl);
-		expect(tplItems.map((i) => i.label)).toEqual(
-			expect.arrayContaining(["default", "academic", "pfn", "technical"]),
-		);
-
 		const docSize = "---\npage_size: JIS\n---\n";
 		const ctxSize = analyzeCursorContext(docSize, docSize.indexOf("JIS") + 3);
 		const sizeItems = buildSuggestionsForContext(ctxSize);
 		expect(sizeItems.map((i) => i.label)).toEqual(
 			expect.arrayContaining(["JIS-B4", "JIS-B5"]),
 		);
+	});
+
+	it.each([
+		["template", PFPDF_TEMPLATE_PRESETS, "default"],
+		["page_size", PFPDF_PAGE_SIZES, "A4"],
+		["dir", PFPDF_DIRECTIONS, "auto"],
+	] as const)("suggests all %s presets once with the default first", (key, presets, first) => {
+		const doc = "---\n" + key + ": \n---\n";
+		const ctx = analyzeCursorContext(doc, doc.indexOf(": ") + 2);
+		const labels = buildSuggestionsForContext(ctx).map(item => item.label);
+		expect(labels[0]).toBe(first);
+		expect(labels.sort()).toEqual([...presets].sort());
 	});
 
 	it("suggests matching BibTeX entries with title/author details inside \\cite{sm", () => {

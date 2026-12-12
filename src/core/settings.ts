@@ -1,6 +1,6 @@
 import type { BuildScope, PdfOutputMode } from "./types";
 import * as path from "node:path";
-import { PFPDF_TEMPLATE_PRESETS } from "./frontmatter";
+import { isValidTemplateValue } from "./frontmatterPresets";
 import { normalizeVaultPath, type DocumentTarget, type SavedTemplate } from "./projectScope";
 
 type DocumentTemplates = Record<BuildScope, Record<string, SavedTemplate>>;
@@ -90,8 +90,8 @@ function sanitizeFolderScopes(
 function readSavedTemplate(raw: unknown): SavedTemplate | undefined {
 	if (!raw || typeof raw !== "object" || !("kind" in raw)) return;
 	if (raw.kind === "preset" && "name" in raw) {
-		const preset = PFPDF_TEMPLATE_PRESETS.find(name => name === raw.name);
-		return preset && { kind: "preset", name: preset };
+		const name = raw.name;
+		return isValidTemplateValue(name) ? { kind: "preset", name } : undefined;
 	}
 	if (!("path" in raw) || typeof raw.path !== "string" || raw.path.includes("\0")) return;
 	if (raw.kind === "external" && (path.posix.isAbsolute(raw.path) || path.win32.isAbsolute(raw.path))) {

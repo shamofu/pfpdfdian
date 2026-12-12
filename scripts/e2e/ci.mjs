@@ -13,6 +13,7 @@ import { checkPfnCoverPaint } from "./cover-paint.mjs";
 import { checkBrowserPicker, checkJapaneseBrowserPicker, checkSavedBrowser } from "./browser-picker.mjs";
 import { checkBuildLog, checkJapaneseBuild } from "./build-log.mjs";
 import { checkFolderDocument } from "./folder-document.mjs";
+import { checkFrontMatterPresets } from "./frontmatter-presets.mjs";
 import { checkChapterLifecycle } from "./chapter-lifecycle.mjs";
 import { checkScriptSync } from "./preview-scripts.mjs";
 import { prepareProbe } from "./run.mjs";
@@ -637,6 +638,8 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 			await previewRoot.locator('.pfpdfdian-drawer-tab[data-tab="console"]').click();
 			return "Verified sandboxed allow-scripts iframe, JA emphasis, script DOM execution, parent isolation, and Console drawer.";
 		});
+
+		await recordCheck("front-matter-presets", () => checkFrontMatterPresets(page));
 
 		// 3. Incremental live edit reflection without reloading iframe
 		await recordCheck("live-preview-incremental-edit", async () => {

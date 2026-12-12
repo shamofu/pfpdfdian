@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fnv1aHash } from "../../src/core/hash";
 import {
 	PFPDF_ALLOWED_KEYS,
+	PFPDF_DIRECTIONS,
 	PFPDF_FRONTMATTER_KEYS,
 	PFPDF_PAGE_SIZES,
 	PFPDF_TEMPLATE_PRESETS,
@@ -102,8 +103,10 @@ describe("parseFrontMatter", () => {
 			"pfn",
 			"technical",
 		]);
-		expect(PFPDF_PAGE_SIZES).toContain("JIS-B5");
-		expect(PFPDF_PAGE_SIZES).toContain("A4");
+		expect(PFPDF_PAGE_SIZES).toEqual([
+			"A3", "A4", "A5", "JIS-B4", "JIS-B5", "ISO-B4", "ISO-B5", "Letter", "Legal",
+		]);
+		expect(PFPDF_DIRECTIONS).toEqual(["ltr", "rtl", "auto"]);
 		expect(PFPDF_FRONTMATTER_KEYS).toContain("bibliography");
 		expect(PFPDF_FRONTMATTER_KEYS).toContain("confidential");
 		expect(PFPDF_ALLOWED_KEYS).toEqual([
