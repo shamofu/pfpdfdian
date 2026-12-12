@@ -125,6 +125,12 @@ export async function checkBrowserPicker(page, root, browserPath) {
 				await waitSaved(page, "browserPath", "");
 				await row.getByText(source).waitFor();
 			}
+			const titled = (base + ' --title "--browser-path"').trim();
+			await cliField.fill(titled);
+			await cliField.press("Tab");
+			await waitSaved(page, key, titled);
+			await row.getByRole("textbox", { disabled: false }).waitFor();
+			assert.ok(await row.getByRole("button", { name: /^Find installed browsers/ }).isEnabled());
 			await cliField.fill(base);
 			await cliField.press("Tab");
 			await waitSaved(page, key, base);

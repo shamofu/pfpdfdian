@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as processTimers from "node:timers";
+import { parseCommandString, readPfpdfOptions, tokenizeCommandLine, type ParsedCommand } from "./cliOptions";
 import { isLocalAbsolutePath, readPfpdfInstallation } from "./pfpdfInstallation";
 import { t } from "../i18n";
 import type { PreviewContentLayout } from "../core/previewZoom";
@@ -11,10 +12,7 @@ import type {
 	PdfOutputMode,
 } from "../core/types";
 
-export interface ParsedCommand {
-	command: string;
-	baseArgs: string[];
-}
+export { parseCommandString, tokenizeCommandLine, type ParsedCommand };
 
 export interface PfpdfBuildRequest {
 	/** Command string to invoke pfpdf (e.g. "pfpdf" or a custom CLI invocation). Defaults to "pfpdf". */
@@ -77,105 +75,6 @@ const CONTROL_CHAR_RE = /[\0\r\n]/;
 const WINDOWS_BATCH_EXT_RE = /\.(cmd|bat)$/i;
 const WINDOWS_KNOWN_EXE_EXT_RE = /\.(exe|com|cmd|bat)$/i;
 
-/**
- * Tokenize a CLI command or argument string respecting single and double quotes
- * while preserving Windows path backslashes (only escaping quotes per Windows argv rules).
- */
-export function tokenizeCommandLine(raw: string): string[] {
-	const tokens: string[] = [];
-	let current = "";
-	let hasToken = false;
-	let quote: '"' | "'" | null = null;
-
-	let i = 0;
-	while (i < raw.length) {
-		const ch = raw[i];
-
-		if (quote === "'") {
-			if (ch === "'") {
-				quote = null;
-			} else {
-				current += ch;
-			}
-			i += 1;
-			continue;
-		}
-
-		if (quote === '"') {
-			if (ch === "\\") {
-				let backslashes = 0;
-				while (i < raw.length && raw[i] === "\\") {
-					backslashes += 1;
-					i += 1;
-				}
-				if (i < raw.length && raw[i] === '"') {
-					current += "\\".repeat(Math.floor(backslashes / 2));
-					if (backslashes % 2 === 1) {
-						current += '"';
-					} else {
-						quote = null;
-					}
-					i += 1;
-				} else {
-					current += "\\".repeat(backslashes);
-				}
-				continue;
-			}
-			if (ch === '"') {
-				quote = null;
-				i += 1;
-				continue;
-			}
-			current += ch;
-			i += 1;
-			continue;
-		}
-
-		// Outside quotes
-		if (/\s/.test(ch)) {
-			if (hasToken) {
-				tokens.push(current);
-				current = "";
-				hasToken = false;
-			}
-			i += 1;
-			continue;
-		}
-
-		if (ch === '"' || ch === "'") {
-			quote = ch;
-			hasToken = true;
-			i += 1;
-			continue;
-		}
-
-		current += ch;
-		hasToken = true;
-		i += 1;
-	}
-
-	if (quote !== null) {
-		throw new Error(t("Unclosed {quote} quote in command string", "コマンド内の引用符 {quote} が閉じていません。", { quote }));
-	}
-
-	if (hasToken) {
-		tokens.push(current);
-	}
-
-	return tokens;
-}
-
-export function parseCommandString(raw: string): ParsedCommand {
-	const tokens = tokenizeCommandLine(raw);
-	if (tokens.length === 0 || tokens[0].length === 0) {
-		throw new Error(t("pfpdf command string cannot be empty", "pfpdf コマンドを入力してください。"));
-	}
-	return {
-		command: tokens[0],
-		baseArgs: tokens.slice(1),
-	};
-}
-
 const packageLaunchers = /^(?:npx|npm|pnpm|pnpx|yarn|yarnpkg|bun|bunx|corepack)(?:-cli)?(?:\.(?:exe|com|cmd|bat|ps1|[cm]?js))?$/i;
 const commandShells = /^(?:cmd|powershell|pwsh|bash|sh|zsh|fish|env)(?:\.exe)?$/i;
 
@@ -226,9 +125,6 @@ export async function resolveLocalCommand(raw: string, env: NodeJS.ProcessEnv = 
 		options: isNode ? parsed.baseArgs.slice(1) : parsed.baseArgs };
 }
 
-const optionsWithValues = new Set(["--input", "--output", "--template", "--template-preset", "--title",
-	"--logo", "--font-dir", "--render-timeout-ms", "--log-level"]);
-
 type BrowserOptionSource = "pfpdf command" | "Extra CLI arguments";
 
 export function browserSourceLabel(source: BrowserOptionSource | "Chromium executable path"): string {
@@ -243,18 +139,17 @@ function takeBrowserOption(args: string[], source: BrowserOptionSource) {
 	let browser = "";
 	const remaining: string[] = [];
 	let explicitLogLevel = false;
-	for (let i = 0; i < args.length; i++) {
-		const option = args[i];
-		if (option === "--browser-path") {
+	for (const option of readPfpdfOptions(args)) {
+		if (option.name === "--browser-path") {
 			if (browser) throw new Error(t("Specify --browser-path only once in {source}.", "「{source}」で --browser-path を指定できるのは一度だけです。", { source: browserSourceLabel(source) }));
-			browser = args[++i];
-			if (!browser) throw new Error(t("Missing executable path after --browser-path in {source}.", "「{source}」の --browser-path の後に実行ファイルのパスを入力してください。", { source: browserSourceLabel(source) }));
-		} else if (option.startsWith("--browser-path=")) {
+			if (option.kind !== "value" || !option.value) throw new Error(t("Missing executable path after --browser-path in {source}.", "「{source}」の --browser-path の後に実行ファイルのパスを入力してください。", { source: browserSourceLabel(source) }));
+			browser = option.value;
+		} else if (option.name.startsWith("--browser-path=")) {
 			throw new Error(t("In {source}, use --browser-path followed by a space and the executable path.", "「{source}」には --browser-path に続けて空白と実行ファイルのパスを入力してください。", { source: browserSourceLabel(source) }));
 		} else {
-			remaining.push(option);
-			if (option === "--log-level") explicitLogLevel = true;
-			if (optionsWithValues.has(option) && i + 1 < args.length) remaining.push(args[++i]);
+			remaining.push(option.name);
+			if (option.name === "--log-level") explicitLogLevel = true;
+			if (option.kind === "value") remaining.push(option.value);
 		}
 	}
 	return { browser, remaining, explicitLogLevel };

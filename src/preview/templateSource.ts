@@ -13,7 +13,8 @@ import {
 } from "../core/frontmatterPresets";
 import { fnv1aHash } from "../core/hash";
 import { scanHtmlDocument } from "../editor/htmlContext";
-import { parseCommandString, resolveWindowsExecutable, tokenizeCommandLine } from "../pdf/pfpdfRunner";
+import { parseCommandString, readPfpdfOptions, tokenizeCommandLine } from "../pdf/cliOptions";
+import { resolveWindowsExecutable } from "../pdf/pfpdfRunner";
 import { readPfpdfInstallation } from "../pdf/pfpdfInstallation";
 import { DEFAULT_MAX_BINARY_BYTES, escapeHtmlAttr, getMimeType, parseTagAttributes } from "./assetInliner";
 
@@ -64,17 +65,15 @@ export function selectPreviewTemplate(command: string, cwd: string, fm: ParsedFr
 	}
 	const values = new Map<string, string>();
 	const flags = new Set<string>();
-	const valueFlags = new Set(["--input", "--output", "--template", "--template-preset", "--title",
-		"--logo", "--font-dir", "--browser-path", "--render-timeout-ms", "--log-level"]);
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i];
-		if (valueFlags.has(arg)) {
-			const value = args[++i];
-			if (value === undefined || (values.has(arg) && arg !== "--font-dir")) valid = false;
-			else values.set(arg, value);
+	for (const option of readPfpdfOptions(args)) {
+		const { name } = option;
+		if (option.kind === "flag") {
+			if (flags.has(name) && name.startsWith("--")) valid = false;
+			flags.add(name);
+		} else if (option.kind === "missing-value" || (values.has(name) && name !== "--font-dir")) {
+			valid = false;
 		} else {
-			if (flags.has(arg) && arg.startsWith("--")) valid = false;
-			flags.add(arg);
+			values.set(name, option.value);
 		}
 	}
 	const preset = values.get("--template-preset");
