@@ -7,6 +7,8 @@ template: default
 
 これは**「重要」**な日本語テキストです。
 
+`**「コード」** $x$ \cite{literal}`
+
 <div id="e2e-script-target">pending</div>
 <div id="e2e-sandbox-check">pending</div>
 

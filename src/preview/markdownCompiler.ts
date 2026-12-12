@@ -15,6 +15,7 @@ import {
 import { fnv1aHash } from "../core/hash";
 import type { DiagnosticItem } from "../core/types";
 import { transformJapaneseEmphasis } from "./jaEmphasis";
+import { blockRegionAt, inlineRegionAt, isEscaped } from "./markdownRegions";
 import { getTemplatePresetCss, inlineStylesFromHead, liveTemplateStyles } from "./templateStyles";
 import type { PreviewTemplateSource } from "./templateSource";
 
@@ -178,12 +179,11 @@ function formatTitleHtml(title: string): string {
 		.join("<br>");
 }
 
-function isEscaped(text: string, index: number): boolean {
-	let count = 0;
-	for (let i = index - 1; i >= 0 && text[i] === "\\"; i--) {
-		count++;
-	}
-	return count % 2 === 1;
+function isOnOwnLines(text: string, start: number, end: number): boolean {
+	const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+	const lineEnd = text.indexOf("\n", end);
+	return text.slice(lineStart, start).trim() === "" &&
+		text.slice(end, lineEnd === -1 ? text.length : lineEnd).trim() === "";
 }
 
 function countNewlines(text: string): number {
@@ -207,7 +207,6 @@ interface ExtractedMathItem {
 	id: number;
 	tex: string;
 	displayMode: boolean;
-	isStandaloneBlock: boolean;
 	combinedLine: number;
 }
 
@@ -250,206 +249,29 @@ function preprocessMathAndCitations(
 	let i = 0;
 	let currentLine = 1;
 
-	const advanceLineCount = (slice: string): void => {
-		currentLine += countNewlines(slice);
-	};
-
-	const atLineStart = (idx: number): boolean =>
-		idx === 0 || markdown[idx - 1] === "\n";
-
 	while (i < len) {
-		// 1. Fenced code block at line start
-		if (atLineStart(i)) {
-			const nlIdx = markdown.indexOf("\n", i);
-			const lineEnd = nlIdx === -1 ? len : nlIdx;
-			const rawLine = markdown.slice(i, lineEnd);
-			const lineNoCr = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-			const fenceMatch = /^ {0,3}(`{3,}|~{3,})/.exec(lineNoCr);
-			if (fenceMatch) {
-				const fenceChar = fenceMatch[1][0];
-				const fenceLen = fenceMatch[1].length;
-				const infoStr = lineNoCr.slice(fenceMatch[0].length);
-				if (fenceChar === "~" || !infoStr.includes("`")) {
-					let scan = nlIdx === -1 ? len : nlIdx + 1;
-					const closeRe = new RegExp(
-						`^ {0,3}${fenceChar === "`" ? "`" : "~"}{${fenceLen},}[ \\t]*$`,
-					);
-					while (scan < len) {
-						const nextNl = markdown.indexOf("\n", scan);
-						const endOfLine = nextNl === -1 ? len : nextNl;
-						const cand = markdown.slice(scan, endOfLine);
-						const candNoCr = cand.endsWith("\r") ? cand.slice(0, -1) : cand;
-						scan = nextNl === -1 ? len : nextNl + 1;
-						if (closeRe.test(candNoCr)) {
-							break;
-						}
-					}
-					const slice = markdown.slice(i, scan);
-					out += slice;
-					advanceLineCount(slice);
-					i = scan;
-					continue;
-				}
-			}
-		}
+		const region = blockRegionAt(markdown, i) ?? inlineRegionAt(markdown, i);
+		if (region) {
+			const { kind, end } = region;
+			const raw = markdown.slice(i, end);
+			const newlineCount = kind === "inline-math" ? 0 : countNewlines(raw);
+			if (kind === "display-math" || kind === "inline-math") {
+				const displayMode = kind === "display-math";
+				const id = mathItems.length;
+				const tex = displayMode ? raw.slice(2, -2).trim() : raw.slice(1, -1);
+				mathItems.push({ id, tex, displayMode, combinedLine: currentLine });
 
-		// 2. HTML comments
-		if (markdown.startsWith("<!--", i)) {
-			const closeIdx = markdown.indexOf("-->", i + 4);
-			const end = closeIdx === -1 ? len : closeIdx + 3;
-			const slice = markdown.slice(i, end);
-			out += slice;
-			advanceLineCount(slice);
+				const tag = displayMode && isOnOwnLines(markdown, i, end) ? "div" : "span";
+				const cls = displayMode ? "pfpdf-math-block" : "pfpdf-math-inline";
+				out += `<${tag} class="${cls}" data-pfpdf-math-id="${id}">${preserveLinesComment(newlineCount)}</${tag}>`;
+			} else {
+				out += raw;
+			}
+			currentLine += newlineCount;
 			i = end;
 			continue;
 		}
 
-		// 3. Raw HTML containers: <script>, <style>, <pre>, <code>
-		if (markdown[i] === "<") {
-			const rawMatch = /^<(script|style|pre|code)(?=[\s>/])/i.exec(
-				markdown.slice(i),
-			);
-			if (rawMatch) {
-				const tagName = rawMatch[1].toLowerCase();
-				const openEnd = markdown.indexOf(">", i + rawMatch[0].length);
-				if (openEnd !== -1) {
-					const closeRe = new RegExp(`</${tagName}\\s*>`, "i");
-					const rest = markdown.slice(openEnd + 1);
-					const closeMatch = closeRe.exec(rest);
-					const end = closeMatch
-						? openEnd + 1 + closeMatch.index + closeMatch[0].length
-						: len;
-					const slice = markdown.slice(i, end);
-					out += slice;
-					advanceLineCount(slice);
-					i = end;
-					continue;
-				}
-			}
-		}
-
-		// 4. Inline code spans
-		if (markdown[i] === "`" && !isEscaped(markdown, i)) {
-			let tickCount = 1;
-			while (i + tickCount < len && markdown[i + tickCount] === "`") {
-				tickCount++;
-			}
-			let scan = i + tickCount;
-			let closeEnd = -1;
-			while (scan < len) {
-				if (markdown[scan] === "`") {
-					let run = 1;
-					while (scan + run < len && markdown[scan + run] === "`") {
-						run++;
-					}
-					if (run === tickCount) {
-						closeEnd = scan + run;
-						break;
-					}
-					scan += run;
-				} else {
-					scan++;
-				}
-			}
-			const end = closeEnd !== -1 ? closeEnd : i + tickCount;
-			const slice = markdown.slice(i, end);
-			out += slice;
-			advanceLineCount(slice);
-			i = end;
-			continue;
-		}
-
-		// 5. Display math $$ ... $$
-		if (
-			markdown[i] === "$" &&
-			markdown[i + 1] === "$" &&
-			!isEscaped(markdown, i)
-		) {
-			let scan = i + 2;
-			let closeStart = -1;
-			while (scan < len - 1) {
-				if (
-					markdown[scan] === "$" &&
-					markdown[scan + 1] === "$" &&
-					!isEscaped(markdown, scan)
-				) {
-					closeStart = scan;
-					break;
-				}
-				scan++;
-			}
-			if (closeStart !== -1) {
-				const rawSlice = markdown.slice(i, closeStart + 2);
-				const tex = markdown.slice(i + 2, closeStart).trim();
-				const lineStartIdx = markdown.lastIndexOf("\n", i - 1) + 1;
-				const beforeOnLine = markdown.slice(lineStartIdx, i);
-				const afterLineNl = markdown.indexOf("\n", closeStart + 2);
-				const afterOnLine = markdown.slice(
-					closeStart + 2,
-					afterLineNl === -1 ? len : afterLineNl,
-				);
-				const isStandaloneBlock =
-					beforeOnLine.trim() === "" && afterOnLine.trim() === "";
-
-				const id = mathItems.length;
-				mathItems.push({
-					id,
-					tex,
-					displayMode: true,
-					isStandaloneBlock,
-					combinedLine: currentLine,
-				});
-
-				const nlCount = countNewlines(rawSlice);
-				if (isStandaloneBlock) {
-					out += `<div class="pfpdf-math-block" data-pfpdf-math-id="${id}">${preserveLinesComment(nlCount)}</div>`;
-				} else {
-					out += `<span class="pfpdf-math-block" data-pfpdf-math-id="${id}">${preserveLinesComment(nlCount)}</span>`;
-				}
-				advanceLineCount(rawSlice);
-				i = closeStart + 2;
-				continue;
-			}
-		}
-
-		// 6. Inline math $ ... $
-		if (
-			markdown[i] === "$" &&
-			markdown[i + 1] !== "$" &&
-			!isEscaped(markdown, i) &&
-			i + 1 < len &&
-			!/\s/.test(markdown[i + 1])
-		) {
-			let scan = i + 1;
-			let closeIdx = -1;
-			while (scan < len && markdown[scan] !== "\n") {
-				if (markdown[scan] === "$" && !isEscaped(markdown, scan)) {
-					const prev = markdown[scan - 1];
-					const next = markdown[scan + 1];
-					if (!/\s/.test(prev) && !(next !== undefined && /[0-9]/.test(next))) {
-						closeIdx = scan;
-						break;
-					}
-				}
-				scan++;
-			}
-			if (closeIdx !== -1 && closeIdx > i + 1) {
-				const tex = markdown.slice(i + 1, closeIdx);
-				const id = mathItems.length;
-				mathItems.push({
-					id,
-					tex,
-					displayMode: false,
-					isStandaloneBlock: false,
-					combinedLine: currentLine,
-				});
-				out += `<span class="pfpdf-math-inline" data-pfpdf-math-id="${id}"></span>`;
-				i = closeIdx + 1;
-				continue;
-			}
-		}
-
-		// 7. Citations \cite{k1, k2}
 		if (
 			markdown[i] === "\\" &&
 			!isEscaped(markdown, i) &&

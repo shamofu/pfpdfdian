@@ -593,6 +593,9 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 			await frame
 				.locator("#pfpdf-blocks strong", { hasText: "「重要」" })
 				.waitFor({ state: "visible" });
+			await frame
+				.locator("#pfpdf-blocks code", { hasText: "**「コード」** $x$ \\cite{literal}" })
+				.waitFor({ state: "visible" });
 
 			initialBootId =
 				(await frame
@@ -636,7 +639,7 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 			);
 
 			await previewRoot.locator('.pfpdfdian-drawer-tab[data-tab="console"]').click();
-			return "Verified sandboxed allow-scripts iframe, JA emphasis, script DOM execution, parent isolation, and Console drawer.";
+			return "Verified sandboxed allow-scripts iframe, JA emphasis, literal inline code, script DOM execution, parent isolation, and Console drawer.";
 		});
 
 		await recordCheck("front-matter-presets", () => checkFrontMatterPresets(page));
