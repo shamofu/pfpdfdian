@@ -58,7 +58,8 @@ export async function checkBuildLog(page, root, runtime, browserPath) {
 			await cancel.click();
 			await build.waitFor();
 			assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-			assert.match(await log.innerText(), /cancelled/i);
+			await log.locator(".pfpdfdian-build-log-system", { hasText: "[Cancelled]" }).waitFor();
+			assert.equal(await log.locator(".pfpdfdian-build-log-failure").count(), 0);
 			continue;
 		}
 		if (mode === "success") {
@@ -113,6 +114,9 @@ export async function checkBuildLog(page, root, runtime, browserPath) {
 			await toggle.click();
 		} else {
 			await log.filter({ hasText: "fixture rendering failed" }).waitFor();
+			await log.locator(".pfpdfdian-build-log-failure", {
+				hasText: "[pfpdf MathJax/content validation error (exit code 2)]",
+			}).waitFor();
 			assert.equal(await toggle.getAttribute("aria-expanded"), "true");
 			await toggle.click();
 		}

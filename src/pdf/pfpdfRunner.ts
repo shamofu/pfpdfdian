@@ -5,14 +5,15 @@ import * as path from "node:path";
 import * as processTimers from "node:timers";
 import { parseCommandString, readPfpdfOptions, tokenizeCommandLine, type ParsedCommand } from "./cliOptions";
 import { isLocalAbsolutePath, readPfpdfInstallation } from "./pfpdfInstallation";
+import { classifyPfpdfExit, failedPfpdfResult, type PfpdfBuildResult } from "./pfpdfResult";
 import { t } from "../i18n";
-import type { PreviewContentLayout } from "../core/previewZoom";
 import type {
 	BuildScope,
 	PdfOutputMode,
 } from "../core/types";
 
 export { parseCommandString, tokenizeCommandLine, type ParsedCommand };
+export { classifyPfpdfExit, type PfpdfBuildResult };
 
 export interface PfpdfBuildRequest {
 	/** Command string to invoke pfpdf (e.g. "pfpdf" or a custom CLI invocation). Defaults to "pfpdf". */
@@ -45,22 +46,6 @@ export interface PfpdfRunCallbacks {
 	onStdout?: (chunk: string) => void;
 	onStderr?: (chunk: string) => void;
 	onStart?: (info: { command: string; args: string[]; cwd: string }) => void;
-}
-
-export interface PfpdfBuildResult {
-	contentLayout?: PreviewContentLayout;
-	success: boolean;
-	exitCode: number | null;
-	signal: NodeJS.Signals | null;
-	cancelled: boolean;
-	stdout: string;
-	stderr: string;
-	outputPath?: string;
-	durationMs: number;
-	classification: string;
-	command: string;
-	args: string[];
-	error?: string;
 }
 
 export interface ResolvePdfOutputPathOptions {
@@ -263,34 +248,6 @@ export function resolvePdfOutputPath(opts: ResolvePdfOutputPathOptions): string 
 	return path.join(path.dirname(cleanedInput), pdfFileName);
 }
 
-export function classifyPfpdfExit(
-	exitCode: number | null,
-	stderr: string,
-): string {
-	if (exitCode === 0) {
-		return t("Success", "成功");
-	}
-	if (exitCode === 2) {
-		if (/mathjax|math|tex|formula/i.test(stderr)) {
-			return t("pfpdf MathJax/content validation error (exit code 2): MathJax rendering or formula error", "MathJax の描画または数式に誤りがあります（終了コード 2）。");
-		}
-		return t("pfpdf MathJax/content validation error (exit code 2)", "MathJax または文書の内容を確認してください（終了コード 2）。");
-	}
-	if (exitCode === null) {
-		return t("pfpdf process terminated unexpectedly (no exit code)", "pfpdf が予期せず終了しました（終了コードなし）。");
-	}
-	if (/enoent|not recognized|command not found/i.test(stderr)) {
-		return t("pfpdf CLI failure (exit code {exitCode}): command not found", "コマンドが見つかりません（終了コード {exitCode}）。", { exitCode });
-	}
-	if (/chromium|browser|executable/i.test(stderr)) {
-		return t("pfpdf CLI failure (exit code {exitCode}): browser or renderer error", "ブラウザーまたは描画処理でエラーが発生しました（終了コード {exitCode}）。", { exitCode });
-	}
-	if (/timeout|timed out/i.test(stderr)) {
-		return t("pfpdf CLI failure (exit code {exitCode}): render timed out", "描画がタイムアウトしました（終了コード {exitCode}）。", { exitCode });
-	}
-	return t("pfpdf CLI failure (exit code {exitCode})", "pfpdf の実行に失敗しました（終了コード {exitCode}）。", { exitCode });
-}
-
 function mergeProcessEnv(
 	base: NodeJS.ProcessEnv,
 	overrides?: NodeJS.ProcessEnv,
@@ -484,20 +441,11 @@ export class PfpdfRunner {
 			validateNoControlChars(commandStr, cliArgs);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			return {
-				success: false,
-				exitCode: null,
-				signal: null,
-				cancelled: false,
-				stdout: "",
-				stderr: "",
-				outputPath: req.outputPath,
-				durationMs: 0,
+			return failedPfpdfResult({
+				command: commandStr, args: [], outputPath: req.outputPath,
 				classification: t("Invalid pfpdf build configuration: {message}", "pfpdf のビルド設定に誤りがあります。{message}", { message }),
-				command: commandStr,
-				args: [],
 				error: message,
-			};
+			});
 		}
 
 		const cwd = req.cwd ?? resolveDefaultCwd(req.inputPath, req.scope);
@@ -509,20 +457,11 @@ export class PfpdfRunner {
 			}
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			return {
-				success: false,
-				exitCode: null,
-				signal: null,
-				cancelled: false,
-				stdout: "",
-				stderr: "",
-				outputPath: req.outputPath,
-				durationMs: 0,
+			return failedPfpdfResult({
+				command: commandStr, args: cliArgs, outputPath: req.outputPath,
 				classification: t("Failed to prepare output directory: {message}", "保存先フォルダーを準備できませんでした。{message}", { message }),
-				command: commandStr,
-				args: cliArgs,
 				error: message,
-			};
+			});
 		}
 
 		const result = await this.run(parsed, cliArgs, cwd, callbacks, req.timeoutMs);
@@ -545,8 +484,7 @@ export class PfpdfRunner {
 			return this.run(parsed, [...args, ...baseOptions], cwd, callbacks);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			return { success: false, exitCode: null, signal: null, cancelled: false, stdout: "", stderr: "",
-				durationMs: 0, classification: message, command: commandStr, args: [], error: message };
+			return failedPfpdfResult({ command: commandStr, args: [], classification: message });
 		}
 	}
 
@@ -558,39 +496,23 @@ export class PfpdfRunner {
 		timeoutMs?: number,
 	): Promise<PfpdfBuildResult> {
 		if (this.activeProcess !== null) {
-			return {
-				success: false,
-				exitCode: null,
-				signal: null,
-				cancelled: false,
-				stdout: "",
-				stderr: "",
-				durationMs: 0,
+			return failedPfpdfResult({
+				command: parsed.command, args,
 				classification: t("A pfpdf process is already running", "pfpdf はすでに実行中です。"),
-				command: parsed.command,
-				args,
-				error: t("A pfpdf process is already running", "pfpdf はすでに実行中です。"),
-			};
+			});
 		}
 
 		const combinedArgs = [...parsed.baseArgs, ...args];
+		const invocation = { command: parsed.command, args: combinedArgs };
 		try {
 			validateNoControlChars(parsed.command, combinedArgs);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
-			return {
-				success: false,
-				exitCode: null,
-				signal: null,
-				cancelled: false,
-				stdout: "",
-				stderr: "",
-				durationMs: 0,
+			return failedPfpdfResult({
+				...invocation,
 				classification: t("Invalid pfpdf arguments: {message}", "pfpdf の引数に誤りがあります。{message}", { message }),
-				command: parsed.command,
-				args: combinedArgs,
 				error: message,
-			};
+			});
 		}
 
 		const startTime = Date.now();
@@ -629,28 +551,17 @@ export class PfpdfRunner {
 				});
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
-				resolve({
-					success: false,
-					exitCode: null,
-					signal: null,
-					cancelled: false,
-					stdout: "",
-					stderr: "",
+				resolve(failedPfpdfResult({
+					...invocation,
 					durationMs: Date.now() - startTime,
 					classification: t("Failed to spawn pfpdf: {message}", "pfpdf を起動できませんでした。{message}", { message }),
-					command: parsed.command,
-					args: combinedArgs,
 					error: message,
-				});
+				}));
 				return;
 			}
 
 			this.activeProcess = child;
-			callbacks?.onStart?.({
-				command: parsed.command,
-				args: combinedArgs,
-				cwd,
-			});
+			callbacks?.onStart?.({ ...invocation, cwd });
 
 			if (timeoutMs && timeoutMs > 0) {
 				timeoutHandle = processTimers.setTimeout(() => {
@@ -672,78 +583,53 @@ export class PfpdfRunner {
 				callbacks?.onStderr?.(chunk);
 			});
 
+			const snapshot = () => ({
+				cancelled: this.cancelRequested,
+				stdout,
+				stderr,
+				durationMs: Date.now() - startTime,
+			});
+
 			child.on("error", (err: NodeJS.ErrnoException) => {
 				const isNotFound = err.code === "ENOENT";
 				const message = isNotFound
 					? `Command not found: ${parsed.command}`
 					: err.message;
-				finish({
-					success: false,
-					exitCode: null,
-					signal: null,
-					cancelled: this.cancelRequested,
-					stdout,
-					stderr,
-					durationMs: Date.now() - startTime,
+				finish(failedPfpdfResult({
+					...invocation,
+					...snapshot(),
 					classification: isNotFound
 						? t("pfpdf CLI failure: command not found ({command})", "コマンドが見つかりません。{command}", { command: parsed.command })
 						: t("Failed to execute pfpdf: {message}", "pfpdf を実行できませんでした。{message}", { message }),
-					command: parsed.command,
-					args: combinedArgs,
 					error: message,
-				});
+				}));
 			});
 
 			child.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
-				const durationMs = Date.now() - startTime;
-				if (this.cancelRequested) {
-					finish({
-						success: false,
-						exitCode: code,
-						signal,
-						cancelled: true,
-						stdout,
-						stderr,
-						durationMs,
+				const status = { exitCode: code, signal, ...snapshot() };
+				if (status.cancelled) {
+					finish(failedPfpdfResult({
+						...invocation,
+						...status,
 						classification: t("Cancelled", "キャンセル"),
-						command: parsed.command,
-						args: combinedArgs,
 						error: t("pfpdf build cancelled by user", "ビルドをキャンセルしました。"),
-					});
+					}));
 					return;
 				}
 				if (timedOut) {
-					finish({
-						success: false,
-						exitCode: code,
-						signal,
-						cancelled: false,
-						stdout,
-						stderr,
-						durationMs,
+					finish(failedPfpdfResult({
+						...invocation,
+						...status,
 						classification: t("pfpdf CLI failure: render timed out", "描画がタイムアウトしました。"),
-						command: parsed.command,
-						args: combinedArgs,
 						error: t("pfpdf timed out after {ms}ms", "pfpdf が {ms} ミリ秒でタイムアウトしました。", { ms: timeoutMs ?? 0 }),
-					});
+					}));
 					return;
 				}
 
-				const classification = classifyPfpdfExit(code, stderr);
-				const success = code === 0;
-				finish({
-					success,
-					exitCode: code,
-					signal,
-					cancelled: false,
-					stdout,
-					stderr,
-					durationMs,
-					classification,
-					command: parsed.command,
-					args: combinedArgs,
-					error: success ? undefined : classification,
-				});
+				const classification = classifyPfpdfExit(code, status.stderr);
+				finish(code === 0
+					? { success: true, ...status, classification, ...invocation, error: undefined }
+					: failedPfpdfResult({ ...invocation, ...status, classification }));
 			});
 		});
 	}
