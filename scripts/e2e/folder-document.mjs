@@ -76,8 +76,9 @@ export async function checkFolderDocument(page, root, browserPath, selectZoom) {
 		const view = globalThis.app.workspace.getLeavesOfType("pfpdfdian-preview")[0].view;
 		const counts = { collections: 0, updates: 0, reloads: 0 };
 		globalThis.__folderCounts = counts;
-		const collect = view.collectSourceInputs.bind(view);
-		view.collectSourceInputs = (...args) => { counts.collections++; return collect(...args); };
+		const renderer = view.renderer;
+		const collect = renderer.collectSourceInputs.bind(renderer);
+		renderer.collectSourceInputs = (...args) => { counts.collections++; return collect(...args); };
 		const update = view.liveHost.update.bind(view.liveHost);
 		view.liveHost.update = (...args) => { counts.updates++; return update(...args); };
 		view.liveHost.getIframe().addEventListener("load", () => { counts.reloads++; });

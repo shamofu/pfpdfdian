@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { computePreviewUpdatePlan } from "../../src/preview/blockDiff";
-import type {
-	CompiledBlock,
-	CompiledDocument,
-} from "../../src/preview/markdownCompiler";
+import type { CompiledBlock, CompiledDocument } from "../../src/preview/compiledDocument";
 
 function makeBlock(
 	id: string,

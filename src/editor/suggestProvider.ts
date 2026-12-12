@@ -1,14 +1,10 @@
 import { t } from "../i18n";
 import type { BibEntry } from "../core/bibtex";
 import type { CursorContext } from "./htmlContext";
-import {
-	DOCS_AS_CODE_SNIPPETS,
-	GLOBAL_HTML_ATTRS,
-	HTML_TAG_SPECS,
-	PFPDF_FM_KEY_SPECS,
-	TAG_SPECIFIC_ATTRS,
-	VOID_HTML_TAGS,
-} from "./htmlData";
+import { DOCS_AS_CODE_SNIPPETS } from "./htmlSnippets";
+import { GLOBAL_HTML_ATTRS, HTML_TAG_SPECS, TAG_SPECIFIC_ATTRS } from "./htmlData";
+import { PFPDF_FM_KEY_SPECS } from "./frontmatterCompletionData";
+import { VOID_HTML_TAGS } from "./htmlTagParser";
 
 export type SuggestionKind =
 	| "html-tag"

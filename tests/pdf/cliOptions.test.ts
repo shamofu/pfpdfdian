@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseFrontMatter } from "../../src/core/frontmatter";
-import { buildPfpdfCliArgs, getBrowserPathSources } from "../../src/pdf/pfpdfRunner";
+import { buildPfpdfCliArgs, getBrowserPathSources } from "../../src/pdf/pfpdfArgs";
 import { selectPreviewTemplate } from "../../src/preview/templateSource";
 
 describe("pfpdf options in settings, Live Preview and PDF builds", () => {

@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { browserLocations, discoverInstalledBrowsers } from "../../src/pdf/browserDiscovery";
 import { readPfpdfInstallation } from "../../src/pdf/pfpdfInstallation";
 import { readNodeArchitecture } from "../../src/pdf/nodeArchitecture";
-import { PfpdfRunner, resolveLocalCommand } from "../../src/pdf/pfpdfRunner";
+import { PfpdfRunner } from "../../src/pdf/pfpdfRunner";
+import { resolveLocalCommand } from "../../src/pdf/pfpdfCommand";
 
 const platform = process.platform;
 const requireHere = createRequire(import.meta.url);

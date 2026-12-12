@@ -5,7 +5,7 @@ import { parsePreviewFragment, previewElements } from "./htmlFragment";
 import { fnv1aHash } from "../core/hash";
 import { getParentFolder, normalizeVaultPath } from "../core/projectScope";
 import type { DiagnosticItem } from "../core/types";
-import type { CompiledBlock, CompiledDocument } from "./markdownCompiler";
+import type { CompiledBlock, CompiledDocument } from "./compiledDocument";
 
 export interface AssetReader {
 	readText(vaultPath: string): Promise<string | null>;

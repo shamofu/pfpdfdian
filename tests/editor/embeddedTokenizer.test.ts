@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-	tokenizeCss,
-	tokenizeJavaScript,
-} from "../../src/editor/embeddedTokenizer";
+import { tokenizeCss } from "../../src/editor/cssTokenizer";
+import { tokenizeJavaScript } from "../../src/editor/javascriptTokenizer";
 
 function extractTokens(
 	code: string,

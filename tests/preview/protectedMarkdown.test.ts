@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { collectDocument } from "../../src/core/collector";
 import { transformJapaneseEmphasis } from "../../src/preview/jaEmphasis";
-import { compileDocumentToPreview, type MathRenderer } from "../../src/preview/markdownCompiler";
+import { compileDocumentToPreview } from "../../src/preview/markdownCompiler";
+import type { MathRenderer } from "../../src/preview/previewRenderCache";
 
 describe("protected Markdown in Live Preview", () => {
 	const path = "book/02.md";

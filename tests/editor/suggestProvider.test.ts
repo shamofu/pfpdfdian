@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BibEntry } from "../../src/core/bibtex";
-import { PFPDF_DIRECTIONS, PFPDF_PAGE_SIZES, PFPDF_TEMPLATE_PRESETS } from "../../src/core/frontmatter";
+import { PFPDF_DIRECTIONS, PFPDF_PAGE_SIZES, PFPDF_TEMPLATE_PRESETS } from "../../src/core/frontmatterPresets";
 import { analyzeCursorContext } from "../../src/editor/htmlContext";
 import { setLanguage } from "../../src/i18n";
 import {

@@ -3,7 +3,9 @@ import { createHtmlElement } from "../core/dom";
 import type { PreviewContentLayout } from "../core/previewZoom";
 import { type measureTemplateLayout, measurementProbeCss, templateMeasurementScript } from "./templateMeasurement";
 import type { PreviewTemplateSource, TemplateSelection } from "./templateSource";
-import { inlineStylesFromHead, printTemplateStyles, resolvePageDimensions } from "./templateStyles";
+import { inlineStylesFromHead } from "./templateStyles";
+import { printTemplateStyles } from "./templatePrintStyles";
+import { resolvePageDimensions } from "./paperSize";
 
 interface MeasurementInput {
 	html: string;

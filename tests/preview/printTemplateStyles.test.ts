@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { inlineStylesFromHead, printTemplateStyles } from "../../src/preview/templateStyles";
+import { inlineStylesFromHead } from "../../src/preview/templateStyles";
+import { printTemplateStyles } from "../../src/preview/templatePrintStyles";
 
 describe("physical print styles", () => {
 	afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });

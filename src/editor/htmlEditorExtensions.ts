@@ -22,9 +22,10 @@ import {
 	computeAutoCloseTag,
 	computePairedTagRename,
 } from "./htmlCodeActions";
-import { scanHtmlDocument } from "./htmlContext";
+import { scanHtmlDocument } from "./htmlDocumentScanner";
 import { diagnoseMarkdownDocument } from "./htmlDiagnostics";
-import { tokenizeCss, tokenizeJavaScript } from "./embeddedTokenizer";
+import { tokenizeCss } from "./cssTokenizer";
+import { tokenizeJavaScript } from "./javascriptTokenizer";
 
 export const diagnosticsUpdateEffect = StateEffect.define<DiagnosticItem[]>();
 export const previewBindingChangedEffect = StateEffect.define<void>();

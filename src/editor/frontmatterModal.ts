@@ -12,7 +12,7 @@ import {
 	PFPDF_DIR_OPTIONS,
 	PFPDF_PAGE_SIZE_OPTIONS,
 	PFPDF_TEMPLATE_OPTIONS,
-} from "./htmlData";
+} from "./frontmatterCompletionData";
 
 export interface PfpdfFrontMatterModalOptions {
 	onSaved?: () => void;

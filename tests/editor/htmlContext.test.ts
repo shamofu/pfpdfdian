@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-	analyzeCursorContext,
-	scanHtmlDocument,
-} from "../../src/editor/htmlContext";
+import { analyzeCursorContext } from "../../src/editor/htmlContext";
+import { scanHtmlDocument } from "../../src/editor/htmlDocumentScanner";
 
 describe("htmlContext — scanHtmlDocument & analyzeCursorContext", () => {
 	describe("cursor context classification", () => {

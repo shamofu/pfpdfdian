@@ -1,3 +1,5 @@
+export type PreviewMode = "live" | "pdf";
+
 /** Numeric zoom uses CSS pixels per CSS pixel at 100%. */
 export type PreviewZoom = "fit-width" | "fit-content" | number;
 

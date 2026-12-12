@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isExecutableFile, resolveLocalCommand } from "./pfpdfRunner";
+import { isExecutableFile, resolveLocalCommand } from "./pfpdfCommand";
 import { isLocalAbsolutePath, readPfpdfInstallation } from "./pfpdfInstallation";
 import { readNodeArchitecture } from "./nodeArchitecture";
 

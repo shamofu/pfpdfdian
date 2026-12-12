@@ -1,4 +1,4 @@
-import type { CompiledBlock, CompiledDocument } from "./markdownCompiler";
+import type { CompiledBlock, CompiledDocument } from "./compiledDocument";
 
 type BlockMetadata = Pick<CompiledBlock, "id" | "sourceFile" | "startLine" | "endLine">;
 

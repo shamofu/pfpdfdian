@@ -1,11 +1,9 @@
 import { t } from "../i18n";
 import { parse } from "acorn";
-import {
-	parseFrontMatter,
-	validateFrontMatter,
-} from "../core/frontmatter";
+import { parseFrontMatter } from "../core/frontmatter";
+import { validateFrontMatter } from "../core/frontmatterValidation";
 import type { DiagnosticItem } from "../core/types";
-import { type EmbeddedBlock, scanHtmlDocument } from "./htmlContext";
+import { type EmbeddedBlock, scanHtmlDocument } from "./htmlDocumentScanner";
 
 export interface DocumentDiagnosticOptions {
 	filePath?: string;

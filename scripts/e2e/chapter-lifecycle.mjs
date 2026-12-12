@@ -105,14 +105,15 @@ export async function checkChapterLifecycle(page, root) {
 	await page.evaluate(async ({ added, renamed }) => {
 		const { vault, workspace } = globalThis.app;
 		const view = workspace.getLeavesOfType("pfpdfdian-preview")[0].view;
-		const collect = view.collectSourceInputs;
+		const renderer = view.renderer;
+		const collect = renderer.collectSourceInputs;
 		let collections = 0;
-		view.collectSourceInputs = (...args) => {
+		renderer.collectSourceInputs = (...args) => {
 			collections++;
-			return collect.apply(view, args);
+			return collect.apply(renderer, args);
 		};
 		globalThis.finishChapterRenameCount = () => {
-			view.collectSourceInputs = collect;
+			renderer.collectSourceInputs = collect;
 			delete globalThis.finishChapterRenameCount;
 			return collections;
 		};

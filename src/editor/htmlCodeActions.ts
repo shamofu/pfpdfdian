@@ -1,4 +1,4 @@
-import { scanHtmlDocument } from "./htmlContext";
+import { scanHtmlDocument } from "./htmlDocumentScanner";
 
 export interface AutoCloseResult {
 	insertText: string;

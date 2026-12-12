@@ -67,11 +67,13 @@ async function measureLive(page, folder, pages) {
 	assert.ok(initialLayouts > 0, "Live pagination instrumentation must observe the first render");
 	await page.evaluate(() => {
 		const view = globalThis.app.workspace.getLeavesOfType("pfpdfdian-preview")[0].view;
-		const collect = view.collectSourceInputs.bind(view);
-		view.collectSourceInputs = (...args) => { window.benchmarkCounts.collections++; return collect(...args); };
+		const renderer = view.renderer ?? view;
+		const collect = renderer.collectSourceInputs.bind(renderer);
+		renderer.collectSourceInputs = (...args) => { window.benchmarkCounts.collections++; return collect(...args); };
 	});
 	await iframe.locator('[data-source-file="' + folder + '/C.md"]').first().waitFor({ state: "attached" });
 	const switches = await switchChapters(page, folder);
+	const priorCollections = await page.evaluate(() => window.benchmarkCounts.collections);
 	const editStart = performance.now();
 	await page.evaluate(folder => {
 		const editor = globalThis.app.workspace.getLeavesOfType("markdown").find(leaf => leaf.view.file?.path === folder + "/A.md").view.editor;
@@ -80,6 +82,8 @@ async function measureLive(page, folder, pages) {
 	}, folder);
 	await iframe.getByText("Updated marker.", { exact: true }).waitFor({ state: "attached" });
 	const editMs = performance.now() - editStart;
+	assert.ok(await page.evaluate(() => window.benchmarkCounts.collections) > priorCollections,
+		"Source collection instrumentation must observe the edited chapter");
 	const scroll = await iframe.locator("body").evaluate(async () => {
 		const heights = [], scrollEnd = document.documentElement.scrollHeight - innerHeight;
 		const tick = () => new Promise(done => requestAnimationFrame(done));

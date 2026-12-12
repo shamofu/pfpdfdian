@@ -11,7 +11,8 @@ import {
 	mergeSettings,
 	type PfpdfdianSettings,
 } from "./core/settings";
-import { browserSourceLabel, getBrowserPathSources, type PfpdfBuildResult } from "./pdf/pfpdfRunner";
+import { browserSourceLabel, getBrowserPathSources } from "./pdf/pfpdfArgs";
+import type { PfpdfBuildResult } from "./pdf/pfpdfResult";
 import { t } from "./i18n";
 import { BrowserPickerModal } from "./view/browserPickerModal";
 

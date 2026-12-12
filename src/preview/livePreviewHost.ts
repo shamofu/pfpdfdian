@@ -4,12 +4,8 @@ import type { ConsoleEntry } from "../core/types";
 import type { PreviewPageState, PreviewZoom } from "../core/previewZoom";
 import type { InlinedPreviewDocument } from "./assetInliner";
 import { computePreviewUpdatePlan } from "./blockDiff";
-import {
-	buildPreviewSrcdoc,
-	stripUserScripts,
-	type HostToIframeMessage,
-	type IframeToHostMessage,
-} from "./iframeBridge";
+import { buildPreviewSrcdoc, stripUserScripts } from "./iframeBridge";
+import type { HostToIframeMessage, IframeToHostMessage } from "./iframeBridgeMessages";
 
 export interface PreviewRuntimeError {
 	message: string;

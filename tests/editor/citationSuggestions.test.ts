@@ -11,7 +11,12 @@ vi.mock("obsidian", async importOriginal => ({
 	Component: class {},
 	SuggestModal: class {},
 	MarkdownView: class {},
-	ItemView: class {},
+	ItemView: class {
+		readonly app: App;
+		constructor(leaf: { app: App }) {
+			this.app = leaf.app;
+		}
+	},
 }));
 
 function note(bibliography: string) {
@@ -43,10 +48,10 @@ function openDocument(
 		},
 	} as unknown as App;
 	const settings = { ...DEFAULT_SETTINGS, defaultBuildScope: scope };
-	const preview = new PfpdfPreviewView({} as WorkspaceLeaf, {
+	const preview = new PfpdfPreviewView({ app } as unknown as WorkspaceLeaf, {
 		settings, notifyPreviewBindingChanged: vi.fn(),
 	} as unknown as PfpdfPreviewPluginHost);
-	Object.assign(preview, { app, isViewOpen: true });
+	Object.assign(preview, { isViewOpen: true });
 	preview.bindFile(file);
 	const suggest = new PfpdfEditorSuggest(app, {
 		isPreviewBound: path => preview.isFileBound(path),

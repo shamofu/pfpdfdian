@@ -1,11 +1,10 @@
 import { Component, setIcon } from "obsidian";
 import { isValidTemplateValue, PFPDF_TEMPLATE_PRESETS } from "../core/frontmatterPresets";
 import type { SavedTemplate } from "../core/projectScope";
-import { parsePreviewZoomPercent, stepPreviewZoom, type PreviewPageState, type PreviewZoom } from "../core/previewZoom";
+import { parsePreviewZoomPercent, stepPreviewZoom, type PreviewMode, type PreviewPageState, type PreviewZoom } from "../core/previewZoom";
 import type { BuildScope } from "../core/types";
 import type { BottomDrawerTab } from "./bottomDrawer";
 import { t } from "../i18n";
-import type { PreviewMode } from "./PfpdfPreviewView";
 
 interface ControlActions {
 	setMode(mode: PreviewMode): void;

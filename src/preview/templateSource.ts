@@ -4,7 +4,8 @@ import * as path from "node:path";
 import postcss, { type AtRule } from "postcss";
 import parseValue from "postcss-value-parser";
 import { unescapeAll } from "markdown-it/lib/common/utils.mjs";
-import { isBlankFrontMatterValue, type ParsedFrontMatter } from "../core/frontmatter";
+import { isBlankFrontMatterValue } from "../core/frontmatterSchema";
+import type { ParsedFrontMatter } from "../core/frontmatter";
 import {
 	DEFAULT_PFPDF_TEMPLATE,
 	defaultPageSize,
@@ -12,9 +13,9 @@ import {
 	type PfpdfDirection,
 } from "../core/frontmatterPresets";
 import { fnv1aHash } from "../core/hash";
-import { scanHtmlDocument } from "../editor/htmlContext";
+import { scanHtmlDocument } from "../editor/htmlDocumentScanner";
 import { parseCommandString, readPfpdfOptions, tokenizeCommandLine } from "../pdf/cliOptions";
-import { resolveWindowsExecutable } from "../pdf/pfpdfRunner";
+import { resolveWindowsExecutable } from "../pdf/pfpdfCommand";
 import { readPfpdfInstallation } from "../pdf/pfpdfInstallation";
 import { DEFAULT_MAX_BINARY_BYTES, escapeHtmlAttr, getMimeType, parseTagAttributes } from "./assetInliner";
 
