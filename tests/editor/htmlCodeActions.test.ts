@@ -17,16 +17,10 @@ function applyRename(
 	changeTo: number,
 	inserted: string,
 ): string | null {
+	const edit = computePairedTagRename(prevDoc, changeFrom, changeTo, inserted);
+	if (!edit) return null;
 	const nextDoc =
 		prevDoc.slice(0, changeFrom) + inserted + prevDoc.slice(changeTo);
-	const edit = computePairedTagRename(
-		prevDoc,
-		nextDoc,
-		changeFrom,
-		changeTo,
-		inserted,
-	);
-	if (!edit) return null;
 	return nextDoc.slice(0, edit.from) + edit.insert + nextDoc.slice(edit.to);
 }
 
@@ -198,6 +192,14 @@ describe("htmlEditorExtensions — CodeMirror 6 transactionFilter & diagnostics 
 		});
 		expect(trClose.state.doc.toString()).toBe("<article>hello</article>");
 		expect(trClose.state.selection.main.head).toBe(23);
+
+		const shorter = trClose.state.update({
+			changes: { from: 16, to: 23, insert: "p" },
+			selection: EditorSelection.cursor(17),
+			userEvent: "input.type",
+		});
+		expect(shorter.state.doc.toString()).toBe("<p>hello</p>");
+		expect(shorter.state.selection.main.head).toBe(11);
 	});
 
 	it("disables paired tag rename when preview is not bound or file is not .md", () => {

@@ -6,17 +6,11 @@ export interface AutoCloseResult {
 	tagName: string;
 }
 
+/** The partner tag's offsets refer to the document after the user's edit. */
 export interface PairedRenameEdit {
-	/** Start offset in `nextDoc` of the partner tag name to replace. */
 	from: number;
-	/** End offset in `nextDoc` of the partner tag name to replace. */
 	to: number;
-	/** New tag name to insert into the partner tag. */
 	insert: string;
-	/** Start offset in `prevDoc` of the partner tag name. */
-	prevFrom: number;
-	/** End offset in `prevDoc` of the partner tag name. */
-	prevTo: number;
 }
 
 const VALID_TAG_NAME_RE = /^[a-zA-Z][a-zA-Z0-9-]*$/;
@@ -71,7 +65,6 @@ export function computeAutoCloseTag(
  */
 export function computePairedTagRename(
 	prevDoc: string,
-	_nextDoc: string,
 	changeFrom: number,
 	changeTo: number,
 	inserted: string,
@@ -109,8 +102,6 @@ export function computePairedTagRename(
 				from: pair.close.nameFrom + delta,
 				to: pair.close.nameTo + delta,
 				insert: newTagName,
-				prevFrom: pair.close.nameFrom,
-				prevTo: pair.close.nameTo,
 			};
 		}
 
@@ -134,8 +125,6 @@ export function computePairedTagRename(
 				from: pair.open.nameFrom,
 				to: pair.open.nameTo,
 				insert: newTagName,
-				prevFrom: pair.open.nameFrom,
-				prevTo: pair.open.nameTo,
 			};
 		}
 	}

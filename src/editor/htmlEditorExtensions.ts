@@ -236,24 +236,13 @@ export function createPfpdfEditorExtensions(
 		if (changeCount !== 1) return tr;
 
 		const prevDoc = tr.startState.doc.toString();
-		const nextDoc = tr.newDoc.toString();
-		const edit = computePairedTagRename(
-			prevDoc,
-			nextDoc,
-			changeFrom,
-			changeTo,
-			inserted,
-		);
+		const edit = computePairedTagRename(prevDoc, changeFrom, changeTo, inserted);
 		if (!edit) return tr;
 
 		return [
 			tr,
 			{
-				changes: {
-					from: edit.from,
-					to: edit.to,
-					insert: edit.insert,
-				},
+				changes: edit,
 				sequential: true,
 				annotations: pairedRenameAnnotation.of(true),
 			},
