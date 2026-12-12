@@ -2,19 +2,11 @@ import { t } from "../i18n";
 import { randomBytes } from "node:crypto";
 import type { ConsoleLogLevel } from "../core/types";
 import type { PreviewPageState, PreviewZoom } from "../core/previewZoom";
+import type { BlockPatchOp } from "./blockDiff";
+import type { CompiledBlock } from "./markdownCompiler";
 import { livePaginationScript } from "./livePagination";
 import { templateMeasurementScript } from "./templateMeasurement";
 import { parsePreviewFragment, previewElements } from "./htmlFragment";
-
-export interface PreviewBridgeBlock {
-	id: string;
-	sourceFile: string;
-	startLine: number;
-	endLine: number;
-	html: string;
-	hash: string;
-	hasScriptOrStyle: boolean;
-}
 
 export interface PreviewBridgeDocument {
 	templateShell?: boolean;
@@ -24,14 +16,8 @@ export interface PreviewBridgeDocument {
 	title: string;
 	templateCss: string;
 	headerHtml: string;
-	blocks: PreviewBridgeBlock[];
+	blocks: CompiledBlock[];
 	footerHtml: string;
-}
-
-export interface BridgeBlockPatchOp {
-	type: "replace" | "insert" | "remove";
-	index: number;
-	block?: PreviewBridgeBlock;
 }
 
 export type HostToIframeMessage =
@@ -40,7 +26,8 @@ export type HostToIframeMessage =
 	| {
 			type: "pfpdf:patch";
 			instanceId: string;
-			ops: BridgeBlockPatchOp[];
+			ops: BlockPatchOp[];
+			syncCursor?: boolean;
 	  }
 	| {
 			type: "pfpdf:scroll-to-line";
@@ -164,7 +151,7 @@ export function stripUserScripts(html: string): string {
 const HAS_BLOCK_WRAPPER_RE = /^\s*<[a-zA-Z][^>]*\bdata-pfpdf-block-id=/;
 
 export function renderBlockElementHtml(
-	block: PreviewBridgeBlock,
+	block: CompiledBlock,
 	enableScripts = true,
 ): string {
 	const html = enableScripts ? block.html : stripUserScripts(block.html);
@@ -263,6 +250,13 @@ function buildRuntimeBridgeScript(
     } catch (_) {}
   }
 
+  function setBlockMetadata(node, block) {
+    node.setAttribute("data-pfpdf-block-id", String(block.id));
+    node.setAttribute("data-source-file", String(block.sourceFile || ""));
+    node.setAttribute("data-source-line", String(block.startLine));
+    node.setAttribute("data-source-line-end", String(block.endLine));
+  }
+
   function createBlockNode(block) {
     var tpl = document.createElement("template");
     tpl.innerHTML = block.html || "";
@@ -270,57 +264,66 @@ function buildRuntimeBridgeScript(
     if (first && first.hasAttribute("data-pfpdf-block-id")) return first;
     var div = document.createElement("div");
     div.className = "pfpdf-block";
-    div.setAttribute("data-pfpdf-block-id", String(block.id));
-    div.setAttribute("data-source-file", String(block.sourceFile || ""));
-    div.setAttribute("data-source-line", String(block.startLine));
-    div.setAttribute("data-source-line-end", String(block.endLine));
+    setBlockMetadata(div, block);
     div.appendChild(tpl.content);
     return div;
   }
 
+  var blockSelector = "#pfpdf-blocks > [data-pfpdf-block-id]";
+
   function applyPatchOps(ops) {
     var container = document.getElementById("pfpdf-blocks");
     if (!container || !Array.isArray(ops)) return 0;
+    var blocks = Array.from(document.querySelectorAll(blockSelector));
     var applied = 0;
+    var needsLayout = false;
     for (var i = 0; i < ops.length; i++) {
       var op = ops[i];
       if (!op) continue;
-      if (op.type === "replace" && op.block) {
-        var existing = container.children[op.index];
-        if (!existing && op.block.id) {
-          existing = container.querySelector('[data-pfpdf-block-id="' + String(op.block.id).replace(/"/g, '\\"') + '"]');
+      if (op.type === "metadata") {
+        var matched = blocks[op.index];
+        if (matched) {
+          setBlockMetadata(matched, op);
+          applied++;
         }
+        continue;
+      }
+      needsLayout = true;
+      if (op.type === "replace" && op.block) {
+        var existing = blocks[op.index];
         var nextNode = createBlockNode(op.block);
         if (existing) {
           if (existing.tagName === nextNode.tagName) {
             existing.className = nextNode.className;
-            existing.setAttribute("data-pfpdf-block-id", nextNode.getAttribute("data-pfpdf-block-id") || String(op.block.id));
-            existing.setAttribute("data-source-file", nextNode.getAttribute("data-source-file") || String(op.block.sourceFile || ""));
-            existing.setAttribute("data-source-line", nextNode.getAttribute("data-source-line") || String(op.block.startLine));
-            existing.setAttribute("data-source-line-end", nextNode.getAttribute("data-source-line-end") || String(op.block.endLine));
+            if (highlightTimer && cursor.el === existing) existing.classList.add("pfpdf-sync-active");
+            setBlockMetadata(existing, op.block);
             existing.replaceChildren(...nextNode.childNodes);
           } else {
             existing.replaceWith(nextNode);
+            blocks[op.index] = nextNode;
           }
           applied++;
         }
       } else if (op.type === "insert" && op.block) {
         var insertNode = createBlockNode(op.block);
-        var refNode = container.children[op.index] || null;
+        var refNode = blocks[op.index] || null;
         container.insertBefore(insertNode, refNode);
+        blocks.splice(op.index, 0, insertNode);
         applied++;
       } else if (op.type === "remove") {
-        var target = container.children[op.index];
+        var target = blocks[op.index];
         if (target && target.parentNode === container) {
           container.removeChild(target);
+          blocks.splice(op.index, 1);
           applied++;
         }
       }
     }
+    if (needsLayout) pageLayout.refresh();
     return applied;
   }
 
-  var activeHighlightEl = null;
+  var cursor = null;
   var highlightTimer = null;
 
 ${livePaginationScript}
@@ -328,7 +331,7 @@ ${templateMeasurementScript}
   var pageLayout = createPageLayout(${safeJsonForInlineScript(zoom)}, ${safeJsonForInlineScript(t("Template content bounds are unavailable. Showing Fit width.", "テンプレートの本文の幅を取得できないため、用紙の幅に合わせて表示します。"))});
 
   function findBlockForLine(filePath, line) {
-    var blocks = document.querySelectorAll("#pfpdf-blocks [data-source-line]");
+    var blocks = document.querySelectorAll(blockSelector);
     var best = null;
     var bestDistance = Infinity;
     for (var i = 0; i < blocks.length; i++) {
@@ -349,37 +352,42 @@ ${templateMeasurementScript}
     return best;
   }
 
-  function scrollToLine(filePath, line, highlight) {
+  function clearCursor() {
+    if (highlightTimer) {
+      clearTimeout(highlightTimer);
+      cursor.el.classList.remove("pfpdf-sync-active");
+      highlightTimer = null;
+    }
+    cursor = null;
+  }
+
+  function scrollToLine(filePath, line, afterPatch) {
     var el = findBlockForLine(filePath, line);
+    if (afterPatch && cursor.el === el) return;
+    clearCursor();
+    cursor = { filePath, line, el };
     if (!el) return;
     var fragment = el.getClientRects()[0];
     if (fragment) pageLayout.selectAt(fragment.left + 1, fragment.top + 1);
     if (typeof el.scrollIntoView === "function") {
       try {
-        el.scrollIntoView({ behavior: highlight ? "smooth" : "auto", block: "center" });
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
       } catch (_) {
         el.scrollIntoView();
       }
     }
-    if (highlight) {
-      if (activeHighlightEl) activeHighlightEl.classList.remove("pfpdf-sync-active");
-      el.classList.add("pfpdf-sync-active");
-      activeHighlightEl = el;
-      if (highlightTimer) clearTimeout(highlightTimer);
-      highlightTimer = setTimeout(function() {
-        if (activeHighlightEl) {
-          activeHighlightEl.classList.remove("pfpdf-sync-active");
-          activeHighlightEl = null;
-        }
-      }, 1200);
-    }
+    el.classList.add("pfpdf-sync-active");
+    highlightTimer = setTimeout(function() {
+      el.classList.remove("pfpdf-sync-active");
+      highlightTimer = null;
+    }, 1200);
   }
 
   function captureScrollState() {
     var scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
     var maxScroll = Math.max(1, (document.documentElement.scrollHeight || 0) - (window.innerHeight || 0));
     var scrollRatio = Math.max(0, Math.min(1, scrollTop / maxScroll));
-    var blocks = document.querySelectorAll("#pfpdf-blocks [data-source-line]");
+    var blocks = document.querySelectorAll(blockSelector);
     var topBlock = null;
     var paper = pageLayout.currentRect();
     for (var i = 0; i < blocks.length; i++) {
@@ -424,7 +432,7 @@ ${templateMeasurementScript}
 
   function emitInverseSyncFromTarget(target) {
     if (!target || typeof target.closest !== "function") return;
-    var block = target.closest("[data-source-line]");
+    var block = target.closest(blockSelector);
     if (!block) return;
     var filePath = block.getAttribute("data-source-file") || "";
     var line = parseInt(block.getAttribute("data-source-line") || "1", 10);
@@ -465,7 +473,8 @@ ${templateMeasurementScript}
     if (!msg || typeof msg !== "object" || msg.instanceId !== INSTANCE_ID) return;
     if (msg.type === "pfpdf:patch") {
       var count = applyPatchOps(msg.ops);
-      pageLayout.refresh();
+      if (msg.syncCursor === false) clearCursor();
+      else if (count && cursor) scrollToLine(cursor.filePath, cursor.line, true);
       postToHost({
         type: "pfpdf:patch-applied",
         instanceId: INSTANCE_ID,
@@ -474,9 +483,10 @@ ${templateMeasurementScript}
     } else if (msg.type === "pfpdf:zoom") {
       pageLayout.setZoom(msg.mode);
     } else if (msg.type === "pfpdf:jump-page") {
+      clearCursor();
       pageLayout.jump(msg.page);
     } else if (msg.type === "pfpdf:scroll-to-line") {
-      scrollToLine(msg.filePath, msg.line, true);
+      scrollToLine(msg.filePath, msg.line, false);
     } else if (msg.type === "pfpdf:restore-scroll") {
       restoreScroll(msg);
     } else if (msg.type === "pfpdf:query-scroll") {

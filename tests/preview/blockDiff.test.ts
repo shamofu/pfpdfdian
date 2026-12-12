@@ -107,9 +107,10 @@ describe("computePreviewUpdatePlan", () => {
 		expect(computePreviewUpdatePlan(prev, nextAddedScript)).toEqual({
 			kind: "full",
 		});
+		expect(computePreviewUpdatePlan(nextAddedScript, prev)).toEqual({ kind: "full" });
 	});
 
-	it("returns minimal insert and remove ops when paragraphs are added or deleted", () => {
+	it("updates the surviving suffix at its final index after an insertion or deletion", () => {
 		const prev = makeDoc([
 			makeBlock("b0", "<p>A</p>", { startLine: 1 }),
 			makeBlock("b1", "<p>C</p>", { startLine: 3 }),
@@ -123,14 +124,52 @@ describe("computePreviewUpdatePlan", () => {
 		const insertPlan = computePreviewUpdatePlan(prev, inserted);
 		expect(insertPlan).toEqual({
 			kind: "patch",
-			ops: [{ type: "insert", index: 1, block: inserted.blocks[1] }],
+			ops: [
+				{ type: "insert", index: 1, block: inserted.blocks[1] },
+				{ type: "metadata", index: 2, id: "b2", sourceFile: "note.md", startLine: 5, endLine: 5 },
+			],
 		});
 
 		const removedPlan = computePreviewUpdatePlan(inserted, prev);
 		expect(removedPlan).toEqual({
 			kind: "patch",
-			ops: [{ type: "remove", index: 1 }],
+			ops: [
+				{ type: "remove", index: 1 },
+				{ type: "metadata", index: 1, id: "b1", sourceFile: "note.md", startLine: 3, endLine: 3 },
+			],
 		});
+	});
+
+	it("patches source changes independently of content and skips unchanged blocks", () => {
+		const block = makeBlock("b0", "<p>A</p>");
+		const prev = makeDoc([block]);
+		expect(computePreviewUpdatePlan(prev, makeDoc([{ ...block }]))).toEqual({ kind: "patch", ops: [] });
+		for (const change of [{ sourceFile: "renamed.md" }, { id: "other" }, { endLine: 2 }, { startLine: 2, endLine: 2 }]) {
+			const next = makeDoc([{ ...block, ...change }]);
+			expect(computePreviewUpdatePlan(prev, next)).toEqual({
+				kind: "patch",
+				ops: [{ type: "metadata", index: 0, id: "b0", sourceFile: "note.md", startLine: 1, endLine: 1, ...change }],
+			});
+		}
+	});
+
+	it("keeps a matching block between two edits and updates its source after the insertion", () => {
+		const retained = makeBlock("b0", "<input>", { startLine: 1 });
+		const prev = makeDoc([retained, makeBlock("b1", "Before")]);
+		const next = makeDoc([
+			makeBlock("b0", "Intro"),
+			{ ...retained, id: "b1", startLine: 3, endLine: 3 },
+			makeBlock("b2", "After", { startLine: 5 }),
+		]);
+		const plan = computePreviewUpdatePlan(prev, next);
+		expect(plan.kind).toBe("patch");
+		if (plan.kind !== "patch") return;
+		expect(plan.ops).toHaveLength(3);
+		expect(plan.ops).toContainEqual({ type: "insert", index: 0, block: next.blocks[0] });
+		expect(plan.ops).toContainEqual({
+			type: "metadata", index: 1, id: "b1", sourceFile: "note.md", startLine: 3, endLine: 3,
+		});
+		expect(plan.ops).toContainEqual({ type: "replace", index: 2, block: next.blocks[2] });
 	});
 
 	it("returns full reload when effectiveShellHash differs even if base shellHash matches", () => {

@@ -266,6 +266,7 @@ export class PfpdfPreviewView extends ItemView {
 			allowExternalResources: settings.allowExternalResourcesInLivePreview,
 			liveDebounceMs: settings.liveDebounceMs,
 			scriptDebounceMs: settings.scriptDebounceMs,
+			isCursorSyncEnabled: () => this.mode === "live" && this.plugin.settings.enableSyncScroll,
 			onConsole: (entry) => {
 				this.drawer?.addConsoleEntry(entry);
 			},

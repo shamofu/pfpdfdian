@@ -353,6 +353,11 @@ describe("compileDocumentToPreview", () => {
 		);
 		expect(paraEdited.shellHash).toBe(base.shellHash);
 
+		const paraInserted = await compileDocumentToPreview(
+			makeDoc({ para: "First paragraph.\n\nAnother paragraph." }),
+		);
+		expect(paraInserted.shellHash).toBe(base.shellHash);
+
 		const scriptEdited = await compileDocumentToPreview(
 			makeDoc({ script: "console.log(2);" }),
 			{},

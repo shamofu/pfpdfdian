@@ -640,17 +640,18 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 
 		// 3. Incremental live edit reflection without reloading iframe
 		await recordCheck("live-preview-incremental-edit", async () => {
-			await page.evaluate(() => {
+			const targetLine = await page.evaluate(() => {
 				const leaf = globalThis.__pfpdfE2eMdLeaf;
 				globalThis.app.workspace.setActiveLeaf(leaf, { focus: true });
 				const editor = leaf.view.editor;
-				const lastLine = editor.lastLine();
-				const lastCh = editor.getLine(lastLine).length;
-				editor.replaceRange("\n\nE2E incremental patch ok.\n", {
-					line: lastLine,
-					ch: lastCh,
-				});
+				const line = editor.getValue().split("\n").findIndex(text => text.includes('id="e2e-script-target"'));
+				if (line < 0) throw new Error("Expected the script target in Sample.md");
+				editor.replaceRange("E2E incremental patch ok.\n\n", { line, ch: 0 });
+				editor.setCursor({ line, ch: 0 });
+				editor.focus();
+				return line + 2;
 			});
+			await page.keyboard.press("ArrowRight");
 
 			const frame = page.frameLocator("iframe.pfpdf-live-iframe");
 			await frame
@@ -658,16 +659,16 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 				.getByText("E2E incremental patch ok.")
 				.waitFor({ state: "visible" });
 
-			const currentBootId =
-				(await frame
-					.locator("#e2e-script-target")
-					.getAttribute("data-boot-id")) ?? "";
+			const target = frame.locator("#e2e-script-target");
 			assert.equal(
-				currentBootId,
+				await target.getAttribute("data-boot-id"),
 				initialBootId,
 				"Plain text edit should apply incremental patch without reloading iframe.",
 			);
-			return "Verified incremental block patch reflected editor edit while preserving iframe script state.";
+			await frame.locator(".pfpdf-sync-active", { hasText: "E2E incremental patch ok." }).waitFor({ timeout: 3_000 });
+			await target.dblclick();
+			await page.waitForFunction(line => globalThis.__pfpdfE2eMdLeaf.view.editor.getCursor().line === line, targetLine);
+			return "Inserting a paragraph preserved the running script and double-click selected the shifted source line.";
 		});
 
 		await recordCheck("live-multipage-zoom", async () => {

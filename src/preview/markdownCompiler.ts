@@ -1079,7 +1079,7 @@ export async function compileDocumentToPreview(
 		}
 		const contentHash = fnv1aHash(innerHtml);
 		if (hasScriptOrStyle) {
-			scriptOrStyleSignatures.push(`${raw.index}:${contentHash}`);
+			scriptOrStyleSignatures.push(contentHash);
 		}
 
 		const wrappedHtml = `<div class="pfpdf-block" data-pfpdf-block-id="${escapeHtmlAttr(id)}" data-source-file="${escapeHtmlAttr(raw.sourceFile)}" data-source-line="${raw.startLine}" data-source-line-end="${raw.endLine}">${innerHtml}</div>`;

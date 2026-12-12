@@ -1,10 +1,11 @@
 import type { CompiledBlock, CompiledDocument } from "./markdownCompiler";
 
-export interface BlockPatchOp {
-	type: "replace" | "insert" | "remove";
-	index: number;
-	block?: CompiledBlock;
-}
+type BlockMetadata = Pick<CompiledBlock, "id" | "sourceFile" | "startLine" | "endLine">;
+
+export type BlockPatchOp =
+	| { type: "replace" | "insert"; index: number; block: CompiledBlock }
+	| { type: "remove"; index: number }
+	| ({ type: "metadata"; index: number } & BlockMetadata);
 
 export type PreviewUpdatePlan =
 	| { kind: "full" }
@@ -94,6 +95,17 @@ export function computePreviewUpdatePlan(
 
 	const prevBlocks = prev.blocks;
 	const nextBlocks = next.blocks;
+	const ops: BlockPatchOp[] = [];
+
+	function updateMetadata(previous: CompiledBlock, index: number): void {
+		const { id, sourceFile, startLine, endLine } = nextBlocks[index];
+		if (
+			previous.id !== id || previous.sourceFile !== sourceFile ||
+			previous.startLine !== startLine || previous.endLine !== endLine
+		) {
+			ops.push({ type: "metadata", index, id, sourceFile, startLine, endLine });
+		}
+	}
 
 	// Trim matching prefix
 	let prefix = 0;
@@ -102,7 +114,11 @@ export function computePreviewUpdatePlan(
 		prefix < nextBlocks.length &&
 		prevBlocks[prefix].hash === nextBlocks[prefix].hash
 	) {
+		updateMetadata(prevBlocks[prefix], prefix);
 		prefix++;
+	}
+	if (prefix === prevBlocks.length && prefix === nextBlocks.length) {
+		return { kind: "patch", ops };
 	}
 
 	// Trim matching suffix
@@ -119,10 +135,6 @@ export function computePreviewUpdatePlan(
 	const aMid = prevBlocks.slice(prefix, prevBlocks.length - suffix);
 	const bMid = nextBlocks.slice(prefix, nextBlocks.length - suffix);
 
-	if (aMid.length === 0 && bMid.length === 0) {
-		return { kind: "patch", ops: [] };
-	}
-
 	if (aMid.length * bMid.length > MAX_LCS_CELLS) {
 		return { kind: "full" };
 	}
@@ -130,7 +142,6 @@ export function computePreviewUpdatePlan(
 	const anchors = computeHashLcs(aMid, bMid);
 	anchors.push({ aIndex: aMid.length, bIndex: bMid.length });
 
-	const ops: BlockPatchOp[] = [];
 	let aCursor = 0;
 	let bCursor = 0;
 	let liveIndex = prefix;
@@ -182,10 +193,15 @@ export function computePreviewUpdatePlan(
 
 		// Step past matched anchor (except the synthetic sentinel at the end)
 		if (anchor.aIndex < aMid.length) {
+			updateMetadata(aMid[anchor.aIndex], liveIndex);
 			liveIndex++;
 		}
 		aCursor = anchor.aIndex + 1;
 		bCursor = anchor.bIndex + 1;
+	}
+
+	for (let offset = suffix; offset > 0; offset--) {
+		updateMetadata(prevBlocks[prevBlocks.length - offset], nextBlocks.length - offset);
 	}
 
 	return { kind: "patch", ops };

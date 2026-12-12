@@ -30,6 +30,7 @@ export interface LivePreviewHostOptions {
 	allowExternalResources: boolean;
 	liveDebounceMs: number;
 	scriptDebounceMs: number;
+	isCursorSyncEnabled?: () => boolean;
 	onConsole?: (entry: ConsoleEntry) => void;
 	onError?: (error: PreviewRuntimeError) => void;
 	onInverseSync?: (location: PreviewInverseSyncLocation) => void;
@@ -68,6 +69,7 @@ export class LivePreviewHost {
 	private allowExternalResources: boolean;
 	private liveDebounceMs: number;
 	private scriptDebounceMs: number;
+	private readonly isCursorSyncEnabled?: () => boolean;
 
 	private readonly onConsole?: (entry: ConsoleEntry) => void;
 	private readonly onError?: (error: PreviewRuntimeError) => void;
@@ -96,6 +98,7 @@ export class LivePreviewHost {
 		this.allowExternalResources = options.allowExternalResources;
 		this.liveDebounceMs = Math.max(0, options.liveDebounceMs);
 		this.scriptDebounceMs = Math.max(0, options.scriptDebounceMs);
+		this.isCursorSyncEnabled = options.isCursorSyncEnabled;
 		this.onConsole = options.onConsole;
 		this.onError = options.onError;
 		this.onInverseSync = options.onInverseSync;
@@ -289,8 +292,9 @@ export class LivePreviewHost {
 				this.postToIframe({
 					type: "pfpdf:patch",
 					instanceId: this.instanceId,
+					syncCursor: this.isCursorSyncEnabled?.(),
 					ops: this.enableScripts ? plan.ops : plan.ops.map(op =>
-						op.block ? { ...op, block: { ...op.block, html: stripUserScripts(op.block.html) } } : op),
+						"block" in op ? { ...op, block: { ...op.block, html: stripUserScripts(op.block.html) } } : op),
 				});
 			}
 			return;
