@@ -2,7 +2,7 @@ The npm packages bundled in main.js ship their own notices with the bundle.
 The following notices cover code adapted in pfpdfdian and sources embedded inside its dependencies.
 
 pfpdfdian's HTML resource attribute tables and srcset URL parsing in
-src/pdf/buildInputSanitizer.ts are adapted from dist/resources.js in
+src/pdf/buildAssets.ts are adapted from dist/resources.js in
 @pfnet-research/pfpdf 0.8.0 by pfnet-research.
 Source: https://www.npmjs.com/package/@pfnet-research/pfpdf/v/0.8.0
 
