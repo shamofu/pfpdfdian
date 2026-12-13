@@ -1,160 +1,60 @@
 import { randomUUID } from "node:crypto";
-import * as fs from "node:fs";
+import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { SourceFileInput } from "../core/collector";
+import { mergeFolderFrontMatter, parseFrontMatter, type ParsedFrontMatter } from "../core/frontmatter";
 import type { BuildScope } from "../core/types";
 import { needsPfpdfFrontMatterSanitization, sanitizeMarkdownForPfpdfBuild } from "./buildInputSanitizer";
 
 export interface PreparePfpdfBuildInputOptions {
 	inputPath: string;
 	scope: BuildScope;
+	sources: readonly SourceFileInput[];
 	tempDir?: string;
 }
 
 export interface PreparedPfpdfBuildInput {
 	effectiveInputPath: string;
 	staged: boolean;
+	frontMatter?: ParsedFrontMatter;
 	cleanup: () => Promise<void>;
 }
 
-/**
- * Prepares the `--input` path for `pfpdf` CLI execution without modifying any Vault files.
- * - Fast path: if no source `.md` file has empty front matter or blank `pfpdf` keys,
- *   returns the original `inputPath` untouched (`staged: false`).
- * - Staged path: creates a temporary staging directory under `os.tmpdir()` preserving
- *   the original filename or folder name (for `pfpdf` title inference fallback), writes
- *   sanitized `.md` files with resolved relative assets, and returns a `cleanup()` callback.
- */
-export async function preparePfpdfBuildInput(
-	options: PreparePfpdfBuildInputOptions,
-): Promise<PreparedPfpdfBuildInput> {
-	const noopCleanup = async (): Promise<void> => {};
+/** Derive the template metadata from the exact text prepared for each chapter. */
+export async function preparePfpdfBuildInput({
+	inputPath, scope, sources, tempDir = os.tmpdir(),
+}: PreparePfpdfBuildInputOptions): Promise<PreparedPfpdfBuildInput> {
+	const folder = scope === "folder";
+	const frontMatter = (chapters: ParsedFrontMatter[]) =>
+		folder && chapters.length ? mergeFolderFrontMatter(chapters) : chapters[0];
 
-	if (options.scope === "file") {
-		let rawContent: string;
-		try {
-			rawContent = await fs.promises.readFile(options.inputPath, "utf8");
-		} catch {
-			return {
-				effectiveInputPath: options.inputPath,
-				staged: false,
-				cleanup: noopCleanup,
-			};
-		}
-
-		if (!needsPfpdfFrontMatterSanitization(rawContent)) {
-			return {
-				effectiveInputPath: options.inputPath,
-				staged: false,
-				cleanup: noopCleanup,
-			};
-		}
-
-		const baseTemp = options.tempDir ?? os.tmpdir();
-		const stageRoot = path.join(baseTemp, `pfpdfdian-stage-${randomUUID()}`);
-		const originalDir = path.dirname(options.inputPath);
-		const fileName = path.basename(options.inputPath);
-		const stagedFilePath = path.join(stageRoot, fileName);
-
-		await fs.promises.mkdir(stageRoot, { recursive: true });
-		try {
-			const sanitized = sanitizeMarkdownForPfpdfBuild(rawContent, {
-				originalDir,
-				isFolderScope: false,
-			});
-			await fs.promises.writeFile(stagedFilePath, sanitized.content, "utf8");
-		} catch (err) {
-			await fs.promises.rm(stageRoot, { recursive: true, force: true });
-			throw err;
-		}
-
+	if (!sources.some(source => needsPfpdfFrontMatterSanitization(source.content))) {
 		return {
-			effectiveInputPath: stagedFilePath,
-			staged: true,
-			cleanup: async () => {
-				await fs.promises.rm(stageRoot, { recursive: true, force: true });
-			},
-		};
-	}
-
-	// Folder scope: inspect all lowercase .md files directly inside inputPath
-	let dirEntries: fs.Dirent[];
-	try {
-		dirEntries = await fs.promises.readdir(options.inputPath, {
-			withFileTypes: true,
-		});
-	} catch {
-		return {
-			effectiveInputPath: options.inputPath,
+			effectiveInputPath: inputPath,
 			staged: false,
-			cleanup: noopCleanup,
+			frontMatter: frontMatter(sources.map(source => parseFrontMatter(source.content))),
+			cleanup: async () => {},
 		};
 	}
 
-	const mdFiles: Array<{ name: string; fullPath: string; content: string }> =
-		[];
-	let anyNeedsSanitization = false;
-
-	for (const entry of dirEntries) {
-		if (!entry.name.endsWith(".md")) {
-			continue;
-		}
-		const fullPath = path.join(options.inputPath, entry.name);
-		let isFile = entry.isFile();
-		if (!isFile && entry.isSymbolicLink()) {
-			try {
-				isFile = (await fs.promises.stat(fullPath)).isFile();
-			} catch {
-				isFile = false;
-			}
-		}
-		if (!isFile) {
-			continue;
-		}
-
-		const content = await fs.promises.readFile(fullPath, "utf8");
-		if (needsPfpdfFrontMatterSanitization(content)) {
-			anyNeedsSanitization = true;
-		}
-		mdFiles.push({ name: entry.name, fullPath, content });
-	}
-
-	if (!anyNeedsSanitization || mdFiles.length === 0) {
-		return {
-			effectiveInputPath: options.inputPath,
-			staged: false,
-			cleanup: noopCleanup,
-		};
-	}
-
-	const baseTemp = options.tempDir ?? os.tmpdir();
-	const stageRoot = path.join(baseTemp, `pfpdfdian-stage-${randomUUID()}`);
-	const folderName = path.basename(path.resolve(options.inputPath)) || "document";
-	const stagedFolderDir = path.join(stageRoot, folderName);
-
-	await fs.promises.mkdir(stagedFolderDir, { recursive: true });
+	// Keep the original basename for pfpdf's title inference, even when staging.
+	const stageRoot = path.join(tempDir, `pfpdfdian-stage-${randomUUID()}`);
+	const effectiveInputPath = path.join(stageRoot, path.basename(path.resolve(inputPath)) || "document");
+	const cleanup = () => fs.rm(stageRoot, { recursive: true, force: true });
+	const originalDir = folder ? inputPath : path.dirname(inputPath);
+	const chapters: ParsedFrontMatter[] = [];
 	try {
-		for (const file of mdFiles) {
-			const sanitized = sanitizeMarkdownForPfpdfBuild(file.content, {
-				originalDir: options.inputPath,
-				isFolderScope: true,
-			});
-			await fs.promises.writeFile(
-				path.join(stagedFolderDir, file.name),
-				sanitized.content,
-				"utf8",
-			);
+		await fs.mkdir(folder ? effectiveInputPath : stageRoot, { recursive: true });
+		for (const source of sources) {
+			const { content } = sanitizeMarkdownForPfpdfBuild(source.content, { originalDir, isFolderScope: folder });
+			const stagedPath = folder ? path.join(effectiveInputPath, path.basename(source.path)) : effectiveInputPath;
+			await fs.writeFile(stagedPath, content, "utf8");
+			chapters.push(parseFrontMatter(content));
 		}
-	} catch (err) {
-		await fs.promises.rm(stageRoot, { recursive: true, force: true });
-		throw err;
+		return { effectiveInputPath, staged: true, frontMatter: frontMatter(chapters), cleanup };
+	} catch (error) {
+		await cleanup();
+		throw error;
 	}
-
-	return {
-		effectiveInputPath: stagedFolderDir,
-		staged: true,
-		cleanup: async () => {
-			await fs.promises.rm(stageRoot, { recursive: true, force: true });
-		},
-	};
 }

@@ -1,6 +1,5 @@
 import { t } from "../i18n";
 import { createHtmlElement } from "../core/dom";
-import * as fs from "node:fs";
 import { loadPdfJs } from "obsidian";
 import type { PageContentBox, PreviewContentLayout, PreviewPageState, PreviewZoom } from "../core/previewZoom";
 
@@ -9,6 +8,7 @@ const MAX_CANVAS_PIXELS = 16 * 1024 * 1024;
 const MAX_CANVAS_SIDE = 8192;
 
 export interface EmbeddedPdfViewerOptions {
+	readPdf: (pdfPath: string) => Promise<Uint8Array>;
 	initialZoom?: PreviewZoom;
 	onPageState?: (state: PreviewPageState) => void;
 }
@@ -91,6 +91,7 @@ export class EmbeddedPdfViewer {
 	private readonly statusEl: HTMLDivElement;
 	private readonly viewportEl: HTMLDivElement;
 	private readonly pagesEl: HTMLDivElement;
+	private readonly readPdf: EmbeddedPdfViewerOptions["readPdf"];
 	private readonly onPageState?: (state: PreviewPageState) => void;
 	private zoomMode: PreviewZoom;
 	private widestPage = 0;
@@ -120,8 +121,9 @@ export class EmbeddedPdfViewer {
 
 	constructor(
 		private readonly containerEl: HTMLElement,
-		options: EmbeddedPdfViewerOptions = {},
+		options: EmbeddedPdfViewerOptions,
 	) {
+		this.readPdf = options.readPdf;
 		this.zoomMode = options.initialZoom ?? "fit-width";
 		this.onPageState = options.onPageState;
 		const doc = containerEl.ownerDocument;
@@ -208,10 +210,9 @@ export class EmbeddedPdfViewer {
 		let nextDoc: PdfJsDocumentProxy | null = null;
 		let needsRepaint = false;
 		try {
-			const [lib, buffer] = await Promise.all([this.ensurePdfJs(), fs.promises.readFile(pdfPath)]);
+			const [lib, data] = await Promise.all([this.ensurePdfJs(), this.readPdf(pdfPath)]);
 			if (this.isStale(generation)) return;
-			// PDF.js transfers the backing buffer to its worker. Do not transfer Node's pooled slab.
-			const task = lib.getDocument({ data: new Uint8Array(buffer) });
+			const task = lib.getDocument({ data });
 			this.activeLoadingTask = task;
 			nextDoc = await task.promise;
 			if (this.activeLoadingTask === task) this.activeLoadingTask = null;

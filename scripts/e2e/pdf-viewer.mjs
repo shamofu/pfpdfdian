@@ -144,7 +144,42 @@ export async function checkPdfBuildAndViewer(page, root, resultsDir) {
 		.waitFor({ state: "visible" });
 
 	await page.screenshot({ path: join(resultsDir, "pdf-viewer.png") });
-	return `Built PDF via stub CLI, rendered ${canvasInfo.width}x${canvasInfo.height} canvas via loadPdfJs(), logged stdout, and showed PDF Outdated banner on edit.`;
+	await checkVaultPdfRebuild(page);
+	return `Rendered a ${canvasInfo.width}x${canvasInfo.height} canvas, verified the build log and outdated banner, then reloaded a newly exported and overwritten vault PDF.`;
+}
+
+async function checkVaultPdfRebuild(page) {
+	const first = await page.evaluate(async () => {
+		const { vault, workspace } = globalThis.app;
+		const view = workspace.getLeavesOfType("pfpdfdian-preview")[0].view;
+		await view.triggerManualPdfBuild(true);
+		return {
+			expected: vault.adapter.getFullPath("Sample.pdf"),
+			path: view.pdfViewer.getCurrentPdfPath(),
+			pages: view.pdfViewer.getPageCount(),
+		};
+	});
+	assert.equal(resolve(first.path), resolve(first.expected));
+	assert.ok(first.pages > 0);
+	await page.waitForFunction(() => Boolean(globalThis.app.vault.getFileByPath("Sample.pdf")));
+
+	const next = await page.evaluate(async () => {
+		const view = globalThis.app.workspace.getLeavesOfType("pfpdfdian-preview")[0].view;
+		const editor = globalThis.__pfpdfE2eMdLeaf.view.editor;
+		const original = editor.getValue();
+		try {
+			// The stub counts each horizontal rule as a page break.
+			editor.setValue(original + "\n___\n");
+			await view.triggerManualPdfBuild(true);
+			return { path: view.pdfViewer.getCurrentPdfPath(), pages: view.pdfViewer.getPageCount() };
+		} finally {
+			editor.setValue(original);
+		}
+	});
+	assert.equal(next.path, first.path);
+	assert.equal(next.pages, first.pages + 1);
+	// Export notices overlap the next preview screenshot until Obsidian dismisses them.
+	await page.locator(".notice").filter({ hasText: "Exported PDF:" }).first().waitFor({ state: "detached" });
 }
 
 export async function checkPdfBuildEmptyFrontmatter(page, runtime) {

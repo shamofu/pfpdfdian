@@ -24,6 +24,7 @@ describe("PDF zoom and page navigation", () => {
 	let container: HTMLDivElement;
 	let viewer: EmbeddedPdfViewer;
 	const onPageState = vi.fn();
+	const readPdf = vi.fn(async (_path: string): Promise<Uint8Array> => Uint8Array.of(1));
 	let resize: () => void;
 
 	beforeEach(() => {
@@ -37,7 +38,7 @@ describe("PDF zoom and page navigation", () => {
 			disconnect() {}
 		});
 		getDocument.mockReturnValue({ promise: Promise.resolve(pdf([600, 750, 600])) });
-		viewer = new EmbeddedPdfViewer(container, { onPageState });
+		viewer = new EmbeddedPdfViewer(container, { onPageState, readPdf });
 		const viewport = container.querySelector<HTMLElement>(".pfpdfdian-pdf-viewport")!;
 		viewport.style.padding = "16px";
 	});
@@ -51,6 +52,35 @@ describe("PDF zoom and page navigation", () => {
 	});
 
 	const pages = () => Array.from(container.querySelectorAll("canvas"));
+
+	it("reads fresh bytes at the same path and keeps the previous document on failure", async () => {
+		await viewer.renderPdfFile("note.pdf", "first");
+		const previous = pages()[0];
+		readPdf.mockRejectedValueOnce(new Error("Cannot read output"));
+		await viewer.renderPdfFile("note.pdf", "missing");
+		expect(viewer.getRenderedSourceHash()).toBe("first");
+		expect(pages()[0]).toBe(previous);
+		expect(container.querySelector(".pfpdfdian-pdf-status.is-error")?.textContent).toContain("Cannot read output");
+
+		readPdf.mockResolvedValueOnce(Uint8Array.of(2));
+		await viewer.renderPdfFile("note.pdf", "updated");
+		expect(getDocument).toHaveBeenLastCalledWith({ data: Uint8Array.of(2) });
+		expect(viewer.getRenderedSourceHash()).toBe("updated");
+		expect(pages()[0]).not.toBe(previous);
+	});
+
+	it("ignores bytes arriving after the viewer switches documents", async () => {
+		let finish!: (bytes: Uint8Array) => void;
+		readPdf.mockReturnValueOnce(new Promise<Uint8Array>(resolve => { finish = resolve; }));
+		const old = viewer.renderPdfFile("old.pdf", "old");
+		await viewer.renderPdfFile("new.pdf", "new");
+		finish(Uint8Array.of(3));
+		await old;
+		expect(getDocument).toHaveBeenCalledExactlyOnceWith({ data: Uint8Array.of(1) });
+		expect(viewer.getCurrentPdfPath()).toBe("new.pdf");
+		expect(viewer.getRenderedSourceHash()).toBe("new");
+	});
+
 	const layout = {
 		body: { left: 0.1, right: 0.85 },
 		first: { left: 0.25, right: 0.75 },
@@ -60,7 +90,7 @@ describe("PDF zoom and page navigation", () => {
 
 	it("fits PDF body widths per page, including different margins on the first page", async () => {
 		getDocument.mockReturnValue({ promise: Promise.resolve(pdf([600, 600])) });
-		await viewer.renderPdfFile("package.json", "first", layout);
+		await viewer.renderPdfFile("note.pdf", "first", layout);
 		await viewer.setZoom("fit-content");
 		const [first, body] = pages();
 		expect(parseFloat(first.style.width)).toBeCloseTo(868 / 0.5);
@@ -80,7 +110,7 @@ describe("PDF zoom and page navigation", () => {
 	it("falls back per page for a rotated or differently sized PDF sheet", async () => {
 		getDocument.mockReturnValue({ promise: Promise.resolve(pdf([600, 750, 600], [0, 0, 180])) });
 		await viewer.setZoom("fit-content");
-		await viewer.renderPdfFile("package.json", "mixed", layout);
+		await viewer.renderPdfFile("note.pdf", "mixed", layout);
 		expect(pages().map(canvas => parseFloat(canvas.style.width))).toEqual([1736, 868, 868]);
 		viewer.jumpToPage(2);
 		expect(onPageState.mock.lastCall?.[0].contentFitFallback).toMatch(/paper size/);
@@ -92,7 +122,7 @@ describe("PDF zoom and page navigation", () => {
 
 	it("fits alternating body boxes without overriding the first-page box", async () => {
 		getDocument.mockReturnValue({ promise: Promise.resolve(pdf([600, 600, 600])) });
-		await viewer.renderPdfFile("package.json", "book", { ...layout, alternateBody: { left: 0.2, right: 0.8 } });
+		await viewer.renderPdfFile("note.pdf", "book", { ...layout, alternateBody: { left: 0.2, right: 0.8 } });
 		await viewer.setZoom("fit-content");
 		const [first, left, right] = pages();
 		expect(parseFloat(first.style.width)).toBeCloseTo(868 / 0.5);
@@ -101,16 +131,16 @@ describe("PDF zoom and page navigation", () => {
 	});
 
 	it("discards the previous document's content geometry after a build without it", async () => {
-		await viewer.renderPdfFile("package.json", "first", layout);
+		await viewer.renderPdfFile("note.pdf", "first", layout);
 		await viewer.setZoom("fit-content");
 		expect(pages()[0].style.width).toBe("1736px");
-		await viewer.renderPdfFile("package.json", "next");
+		await viewer.renderPdfFile("note.pdf", "next");
 		expect(pages()[0].style.width).toBe("868px");
 		expect(onPageState.mock.lastCall?.[0].contentFitFallback).toMatch(/margins are unknown/);
 	});
 
 	it("fits the widest page and preserves the physical size difference between pages", async () => {
-		await viewer.renderPdfFile("package.json", "first");
+		await viewer.renderPdfFile("note.pdf", "first");
 		expect(parseFloat(pages()[1].style.width)).toBeCloseTo(868);
 		expect(parseFloat(pages()[0].style.width)).toBeCloseTo(694.4);
 		expect(onPageState).toHaveBeenLastCalledWith({
@@ -119,7 +149,7 @@ describe("PDF zoom and page navigation", () => {
 	});
 
 	it("renders arbitrary zoom in CSS pixels and retains a selected page after zoom", async () => {
-		await viewer.renderPdfFile("package.json", "first");
+		await viewer.renderPdfFile("note.pdf", "first");
 		viewer.jumpToPage(2);
 		await viewer.setZoom(0.33);
 		expect(pages().map((canvas) => parseFloat(canvas.style.width))).toEqual([264, 330, 264]);
@@ -133,12 +163,12 @@ describe("PDF zoom and page navigation", () => {
 	});
 
 	it("applies a zoom change during a rebuild to the new PDF", async () => {
-		await viewer.renderPdfFile("package.json", "first");
+		await viewer.renderPdfFile("note.pdf", "first");
 		let finish!: (doc: ReturnType<typeof pdf>) => void;
 		getDocument.mockReturnValue({
 			promise: new Promise<ReturnType<typeof pdf>>((resolve) => { finish = resolve; }),
 		});
-		const rebuilding = viewer.renderPdfFile("package.json", "second");
+		const rebuilding = viewer.renderPdfFile("note.pdf", "second");
 		await vi.waitFor(() => expect(getDocument).toHaveBeenCalledTimes(2));
 		await viewer.setZoom(0.5);
 		finish(pdf([720]));
@@ -157,7 +187,7 @@ describe("PDF zoom and page navigation", () => {
 		vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(384);
 		const painted = () => pages().map(canvas => Number(canvas.parentElement!.dataset.pageNumber));
 
-		await viewer.renderPdfFile("package.json", "long");
+		await viewer.renderPdfFile("note.pdf", "long");
 		expect(viewer.getPageCount()).toBe(40);
 		expect(container.querySelectorAll(".pfpdfdian-pdf-page-wrapper")).toHaveLength(40);
 		expect(painted()).toEqual([1, 2, 3, 4]);
@@ -180,7 +210,7 @@ describe("PDF zoom and page navigation", () => {
 			: { promise: Promise.resolve() };
 		getDocument.mockReturnValue({ promise: Promise.resolve({ ...doc, getPage: async () => ({ ...proxy, render }) }) });
 		vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(Object.create(null));
-		await viewer.renderPdfFile("package.json", "first");
+		await viewer.renderPdfFile("note.pdf", "first");
 		const original = pages()[0];
 		paused = true;
 		const zooming = viewer.setZoom(2);
@@ -194,7 +224,7 @@ describe("PDF zoom and page navigation", () => {
 	it("bounds HiDPI bitmap allocation even when a narrow PDF page is fitted to the pane", async () => {
 		vi.stubGlobal("devicePixelRatio", 3);
 		getDocument.mockReturnValue({ promise: Promise.resolve(pdf([24, 6])) });
-		await viewer.renderPdfFile("package.json", "narrow");
+		await viewer.renderPdfFile("note.pdf", "narrow");
 		const [canvas] = pages();
 		expect(parseFloat(canvas.style.width)).toBeCloseTo(868);
 		expect(parseFloat(canvas.style.height)).toBeGreaterThan(20_000);
@@ -204,7 +234,7 @@ describe("PDF zoom and page navigation", () => {
 
 	it("defers hidden zoom changes and measures Fit Width when the pane is shown again", async () => {
 		await viewer.setZoom(0.5);
-		await viewer.renderPdfFile("package.json", "first");
+		await viewer.renderPdfFile("note.pdf", "first");
 		viewer.jumpToPage(2);
 		const priorCanvas = pages()[1];
 		container.hidden = true;
@@ -223,7 +253,7 @@ describe("PDF zoom and page navigation", () => {
 
 	it("loads a PDF built in the background and paints its pages only when the pane is shown", async () => {
 		container.hidden = true;
-		await viewer.renderPdfFile("package.json", "background");
+		await viewer.renderPdfFile("note.pdf", "background");
 		expect(viewer.getPageCount()).toBe(3);
 		expect(HTMLCanvasElement.prototype.getContext).not.toHaveBeenCalled();
 		await viewer.setZoom(0.25);
@@ -234,7 +264,7 @@ describe("PDF zoom and page navigation", () => {
 
 	it("keeps the selected column and the relative position on its page when rows wrap", async () => {
 		await viewer.setZoom(0.33);
-		await viewer.renderPdfFile("package.json", "first");
+		await viewer.renderPdfFile("note.pdf", "first");
 		const viewport = container.querySelector<HTMLElement>(".pfpdfdian-pdf-viewport")!;
 		let width = 900;
 		Object.defineProperties(viewport, {

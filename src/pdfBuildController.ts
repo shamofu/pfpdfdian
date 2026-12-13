@@ -2,8 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { type App, FileSystemAdapter, MarkdownView, Modal, Notice, Setting, type TFile } from "obsidian";
-import { comparePfpdfFilenames } from "./core/collector";
-import { mergeFolderFrontMatter, parseFrontMatter } from "./core/frontmatter";
+import type { ParsedFrontMatter } from "./core/frontmatter";
 import {
 	getParentFolder,
 	normalizeVaultPath,
@@ -19,6 +18,7 @@ import { resolvePdfOutputPath } from "./pdf/pdfOutputPath";
 import { validatePdfBuildSettings } from "./pdf/pfpdfArgs";
 import type { PfpdfBuildResult } from "./pdf/pfpdfResult";
 import { type PfpdfRunCallbacks, PfpdfRunner } from "./pdf/pfpdfRunner";
+import { readBuildSources } from "./pdf/vaultFiles";
 import { measurePdfTemplate } from "./preview/measurePdfTemplate";
 import { readPreviewTemplate, resolveTemplateArg, selectPreviewTemplate } from "./preview/templateSource";
 
@@ -166,6 +166,7 @@ export class PdfBuildController {
 		const preparedInput = await preparePfpdfBuildInput({
 			inputPath,
 			scope: scopeRes.scope,
+			sources: await readBuildSources(this.host.app.vault, target, inputPath),
 		});
 
 		try {
@@ -183,7 +184,7 @@ export class PdfBuildController {
 			};
 			// Capture the actual build inputs before starting the renderer. The editor
 			// may switch notes or templates while Chromium is producing this PDF.
-			const templateSnapshot = await this.readBuildTemplate(request, vaultBasePath);
+			const templateSnapshot = await this.readBuildTemplate(request, vaultBasePath, preparedInput.frontMatter);
 			const result = await this.pdfRunner.build(request, options?.callbacks);
 			if (result.success && templateSnapshot) {
 				result.contentLayout = await measurePdfTemplate(document, templateSnapshot.source, templateSnapshot.selection);
@@ -245,17 +246,10 @@ export class PdfBuildController {
 	}
 
 	private async readBuildTemplate(request: {
-		inputPath: string; scope: BuildScope; command: string; cwd: string; template?: string; extraArgs: string;
-	}, vaultRoot: string) {
+		command: string; cwd: string; template?: string; extraArgs: string;
+	}, vaultRoot: string, frontMatter: ParsedFrontMatter | undefined) {
+		if (!frontMatter) return;
 		try {
-			let chapters = [request.inputPath];
-			if (request.scope === "folder") {
-				const entries = await fs.promises.readdir(request.inputPath, { withFileTypes: true });
-				chapters = entries.filter(entry => entry.name.endsWith(".md") &&
-					(entry.isFile() || entry.isSymbolicLink())).map(entry => path.join(request.inputPath, entry.name)).sort(comparePfpdfFilenames);
-			}
-			const parsed = await Promise.all(chapters.map(async chapter => parseFrontMatter(await fs.promises.readFile(chapter, "utf8"))));
-			const frontMatter = request.scope === "folder" ? mergeFolderFrontMatter(parsed) : parsed[0];
 			const selection = selectPreviewTemplate(request.command, request.cwd, frontMatter, request.template, request.extraArgs, vaultRoot);
 			const { source } = await readPreviewTemplate(selection);
 			return source ? { source, selection } : undefined;

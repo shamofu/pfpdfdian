@@ -15,6 +15,7 @@ import type { BuildScope, DiagnosticItem } from "../core/types";
 import { t } from "../i18n";
 import type { PfpdfBuildResult } from "../pdf/pfpdfResult";
 import { EmbeddedPdfViewer } from "../pdf/pdfViewer";
+import { readPdfBytes } from "../pdf/vaultFiles";
 import type { PdfBuildOptions } from "../pdfBuildController";
 import type { InlinedPreviewDocument } from "../preview/assetInliner";
 import { LivePreviewHost } from "../preview/livePreviewHost";
@@ -237,6 +238,7 @@ export class PfpdfPreviewView extends ItemView {
 		this.liveHost.getIframe().hidden = true;
 
 		this.pdfViewer = new EmbeddedPdfViewer(this.pdfPaneEl, {
+			readPdf: pdfPath => readPdfBytes(this.app.vault, this.plugin.getVaultBasePath(), pdfPath),
 			onPageState: state => this.onPageState("pdf", state),
 		});
 

@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { preparePfpdfBuildInput } from "../../src/pdf/buildInputStaging";
+import { readBuildSources } from "../../src/pdf/vaultFiles";
 import { makeTempDir } from "./tempDirectory";
 
 interface PfpdfResolvedInput {
@@ -79,7 +80,20 @@ async function loadRealPfpdfModules(): Promise<RealPfpdfModules> {
 	};
 }
 
-describe("buildInputSanitizer — front matter detection and rewriting", () => {
+async function prepareFolder(inputPath: string) {
+	const target = { scope: "folder" as const, path: path.basename(inputPath) };
+	const vault = {
+		getFileByPath: () => null,
+		read: async () => { throw new Error("Unexpected indexed chapter"); },
+		adapter: {
+			read: (name: string) => fs.promises.readFile(path.join(path.dirname(inputPath), name), "utf8"),
+		},
+	};
+	const sources = await readBuildSources(vault, target, inputPath);
+	return preparePfpdfBuildInput({ inputPath, scope: target.scope, sources });
+}
+
+describe("PDF build inputs with the installed pfpdf", () => {
 	let realPfpdf!: RealPfpdfModules;
 
 	beforeAll(async () => {
@@ -126,6 +140,7 @@ describe("buildInputSanitizer — front matter detection and rewriting", () => {
 		const preparedEmpty = await preparePfpdfBuildInput({
 			inputPath: emptyFmPath,
 			scope: "file",
+			sources: [{ path: path.basename(emptyFmPath), content: emptyFmContent }],
 		});
 		let stageDirEmpty = "";
 		try {
@@ -180,6 +195,7 @@ describe("buildInputSanitizer — front matter detection and rewriting", () => {
 		const preparedBlank = await preparePfpdfBuildInput({
 			inputPath: blankPropsPath,
 			scope: "file",
+			sources: [{ path: path.basename(blankPropsPath), content: blankPropsContent }],
 		});
 		let stageDirBlank = "";
 		try {
@@ -250,10 +266,7 @@ describe("buildInputSanitizer — front matter detection and rewriting", () => {
 		// Raw folder fails real pfpdf
 		expect(() => resolveInput(folderDir, null, {}, () => {})).toThrow();
 
-		const prepared = await preparePfpdfBuildInput({
-			inputPath: folderDir,
-			scope: "folder",
-		});
+		const prepared = await prepareFolder(folderDir);
 		let stageParent = "";
 		try {
 			expect(prepared.staged).toBe(true);
@@ -315,10 +328,7 @@ describe("buildInputSanitizer — front matter detection and rewriting", () => {
 			"utf8",
 		);
 
-		const prepared = await preparePfpdfBuildInput({
-			inputPath: folderDir,
-			scope: "folder",
-		});
+		const prepared = await prepareFolder(folderDir);
 		try {
 			expect(prepared.staged).toBe(true);
 			const resolved = resolveInput(
@@ -333,6 +343,28 @@ describe("buildInputSanitizer — front matter detection and rewriting", () => {
 			});
 			expect(resolved.bibliography).toHaveLength(1);
 			expect(resolved.bibliography[0].path).toBe(path.normalize(bibPath));
+			expect(prepared.frontMatter?.fields).toMatchObject({
+				logo: path.normalize(logoPath), bibliography: [resolved.bibliography[0].path],
+			});
+		} finally {
+			await prepared.cleanup();
+		}
+	});
+
+	it.each([true, false])("uses pfpdf's first nonblank template in byte order (staged %s)", async staged => {
+		const { resolveInput } = realPfpdf;
+		const folder = makeTempDir();
+		fs.writeFileSync(path.join(folder, "a.md"), "# Body");
+		fs.writeFileSync(path.join(folder, "Z.md"), "---\ntemplate: book\n---\n# Start");
+		fs.writeFileSync(path.join(folder, ".先頭.md"), staged ? "---\ntemplate: null\n---\n# Hidden" : "# Hidden");
+		fs.writeFileSync(path.join(folder, "skip.MD"), "ignored");
+		const prepared = await prepareFolder(folder);
+		try {
+			const resolved = resolveInput(prepared.effectiveInputPath, null, {}, () => {});
+			expect(prepared.staged).toBe(staged);
+			expect(resolved.files.map(file => file.name)).toEqual([".先頭.md", "Z.md", "a.md"]);
+			expect(resolved.config.template).toBe("book");
+			expect(prepared.frontMatter?.fields.template).toBe(resolved.config.template);
 		} finally {
 			await prepared.cleanup();
 		}
