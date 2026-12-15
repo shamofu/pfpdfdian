@@ -281,14 +281,28 @@ body > iframe.pfpdfdian-media-frame {
 	font-size: var(--font-ui-small, 13px);
 }
 
+.pfpdfdian-setup-required,
 .pfpdfdian-template-status {
-	padding: var(--size-2-2) var(--size-4-2);
-	background: var(--background-secondary);
+	box-sizing: border-box;
+	max-width: 36rem;
+	padding: var(--size-4-6);
+	margin: auto;
+	overflow: auto;
 	color: var(--text-normal);
 	font-size: var(--font-ui-small);
+	line-height: 1.5;
 	overflow-wrap: anywhere;
 }
 
+.pfpdfdian-setup-required strong {
+	font-size: var(--font-ui-medium);
+}
+
+.pfpdfdian-setup-required p {
+	margin-block: var(--size-4-3);
+}
+
+.pfpdfdian-template-status[hidden],
 .pfpdfdian-live-empty[hidden] {
 	display: none;
 }

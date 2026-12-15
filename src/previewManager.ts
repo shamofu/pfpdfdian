@@ -10,6 +10,7 @@ import {
 } from "./core/projectScope";
 import type { PfpdfdianSettings } from "./core/settings";
 import type { DiagnosticItem } from "./core/types";
+import type { PfpdfAvailability } from "./pfpdfAvailability";
 import { createPfpdfEditorExtensions, previewBindingChangedEffect } from "./editor/htmlEditorExtensions";
 import { PfpdfEditorSuggest } from "./editor/pfpdfSuggest";
 import { resolveVaultRelativePath } from "./preview/assetInliner";
@@ -17,6 +18,7 @@ import { PfpdfPreviewView, VIEW_TYPE_PFPDF_PREVIEW } from "./view/PfpdfPreviewVi
 
 type PreviewManagerHost = Pick<Plugin, "app" | "registerEditorSuggest" | "registerEditorExtension"> & {
 	readonly settings: PfpdfdianSettings;
+	readonly pfpdf: PfpdfAvailability;
 };
 
 export class PreviewManager {
@@ -57,7 +59,8 @@ export class PreviewManager {
 	public findDocumentView(file: TFile | null): PfpdfPreviewView | undefined {
 		if (!file) return undefined;
 		const target = resolveDocumentTarget(file.path, this.host.settings.defaultBuildScope, this.host.settings.folderScopes);
-		return this.getOpenPreviewViews().find(view => view.showsDocument(target));
+		const matching = this.getOpenPreviewViews().filter(view => view.showsDocument(target));
+		return matching.find(view => view.isPinned()) ?? matching[0];
 	}
 
 	public canFollowFile(view: PfpdfPreviewView, file: TFile): boolean {
@@ -68,6 +71,7 @@ export class PreviewManager {
 	public async openPreviewView(file = this.resolveActiveOrBoundFile()): Promise<PfpdfPreviewView | null> {
 		const { workspace } = this.host.app;
 		const existing = this.findDocumentView(file) ?? this.getOpenPreviewViews().find(view => !view.isPinned());
+		if (existing) await this.host.pfpdf.check();
 		let leaf = existing?.leaf;
 
 		if (!leaf) {
@@ -180,7 +184,7 @@ export class PreviewManager {
 		for (const view of this.getOpenPreviewViews()) {
 			if (!target || view.showsDocument(target)) view.syncSettingsFromPlugin();
 		}
-		if (!target) this.notifyMarkdownEditorsOfBindingChange();
+		if (!target) this.notifyPreviewBindingChanged();
 	}
 
 	public folderScopeChanged(folder: string, origin: PfpdfPreviewView): void {

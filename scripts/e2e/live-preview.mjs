@@ -1,21 +1,25 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pfpdfCommand } from "./pfpdf-fixture.mjs";
 import { assertDrawerBodyClearOfStatusBar, assertFooterUnobstructed, checkPageLayout } from "./preview-layout.mjs";
 import { checkScriptSync } from "./preview-scripts.mjs";
 import { bounded, waitFor } from "./timing.mjs";
 
 export async function checkLivePreview(page, root, resultsDir) {
 	const fixture = await readFile(join(root, "tests", "e2e", "fixtures", "Sample.md"), "utf8");
-	await page.evaluate(async (markdown) => {
+	await page.evaluate(async ({ markdown, command }) => {
 		const app = globalThis.app;
+		const plugin = app.plugins.plugins.pfpdfdian;
+		plugin.settings.pfpdfCommand = command;
+		plugin.notifySettingsChanged();
 		const file = await app.vault.create("Sample.md", markdown);
 		const leaf = app.workspace.getLeaf("tab");
 		await leaf.openFile(file, { state: { mode: "source", source: false } });
 		app.workspace.setActiveLeaf(leaf, { focus: true });
 		globalThis.__pfpdfE2eMdLeaf = leaf;
 		app.commands.executeCommandById("pfpdfdian:open-preview");
-	}, fixture);
+	}, { markdown: fixture, command: pfpdfCommand() });
 
 	const previewRoot = page.locator(".pfpdfdian-preview-container").first();
 	await previewRoot.waitFor({ state: "visible" });
@@ -45,6 +49,7 @@ export async function checkLivePreview(page, root, resultsDir) {
 	assert.equal(sandboxState.contentDocumentIsNull, true);
 
 	const frame = page.frameLocator("iframe.pfpdf-live-iframe");
+	await frame.locator('[data-pfpdf-template-body] .pfpdf-content').waitFor({ state: "attached" });
 	await frame
 		.locator("#e2e-script-target", { hasText: "script-executed" })
 		.waitFor({ state: "visible" });

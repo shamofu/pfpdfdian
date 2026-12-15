@@ -1,8 +1,10 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { collectDocument } from "../../src/core/collector";
 import { transformJapaneseEmphasis } from "../../src/preview/jaEmphasis";
 import { compileDocumentToPreview } from "../../src/preview/markdownCompiler";
 import type { MathRenderer } from "../../src/preview/previewRenderCache";
+import { templateSource } from "./templateFixture";
 
 describe("protected Markdown in Live Preview", () => {
 	const path = "book/02.md";
@@ -11,7 +13,7 @@ describe("protected Markdown in Live Preview", () => {
 	async function compileChapter(content: string) {
 		const doc = collectDocument([{ path: "book/01.md", content: "Intro" }, { path, content }], path, "folder");
 		const renderMath = vi.fn<MathRenderer>(tex => "<math>" + tex + "</math>");
-		const { diagnostics } = await compileDocumentToPreview(doc, { renderMath });
+		const { diagnostics } = await compileDocumentToPreview(doc, { templateSource, renderMath });
 		return { diagnostics, math: renderMath.mock.calls };
 	}
 

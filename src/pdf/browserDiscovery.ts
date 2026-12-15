@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
-import { isExecutableFile, resolveLocalCommand } from "./pfpdfCommand";
-import { isLocalAbsolutePath, readPfpdfInstallation } from "./pfpdfInstallation";
+import { isExecutableFile, resolveInstalledPfpdf, resolveLocalCommand } from "./pfpdfCommand";
+import { isLocalAbsolutePath } from "./pfpdfInstallation";
 import { readNodeArchitecture } from "./nodeArchitecture";
 
 export interface BrowserCandidate {
@@ -90,22 +90,6 @@ export function browserLocations(host: BrowserHost) {
 	return { managed, system: locations };
 }
 
-// Stop at the first ambiguous search directory. A PATH lookup past it could
-// identify a different executable than the one the configured command launches.
-function localCommandEnvironment() {
-	const env = { ...process.env };
-	const key = Object.keys(env).find(key => process.platform === "win32" ? key.toUpperCase() === "PATH" : key === "PATH") ?? "PATH";
-	const prefix: string[] = [];
-	for (const entry of (env[key] ?? "").split(path.delimiter)) {
-		const dir = process.platform === "win32" ? entry.trim().replace(/^"(.*)"$/, "$1") : entry;
-		if (process.platform === "win32" && !dir) continue;
-		if (!isLocalAbsolutePath(dir)) break;
-		prefix.push(dir);
-	}
-	env[key] = prefix.join(path.delimiter);
-	return env;
-}
-
 async function matchesPackage(file: string, name: string, version: string) {
 	const resolved = await fs.realpath(file);
 	if (!isLocalAbsolutePath(resolved)) return false;
@@ -116,10 +100,8 @@ async function matchesPackage(file: string, name: string, version: string) {
 
 async function rendererArchitecture(command: string) {
 	try {
-		const env = localCommandEnvironment();
-		const parsed = await resolveLocalCommand(command, env);
-		const installation = await readPfpdfInstallation(parsed.baseArgs[0] ?? parsed.command);
-		if (!installation?.declaredLauncher || installation.version !== "0.8.0") return;
+		const { command: parsed, installation } = await resolveInstalledPfpdf(command);
+		if (installation.version !== "0.8.0") return;
 		// Resolve from the user's selected pfpdf package, exactly as its renderer does.
 		const renderer = createRequire(installation.launcher).resolve("@vivliostyle/cli/package.json");
 		if (!isLocalAbsolutePath(renderer) || !await matchesPackage(renderer, "@vivliostyle/cli", "11.5.0")) return;
@@ -133,6 +115,9 @@ async function rendererArchitecture(command: string) {
 			if (adjacent && isExecutableFile(adjacent)) node = adjacent;
 			else {
 				if (!adjacent && !(await fs.readFile(installation.launcher, "utf8")).startsWith("#!/usr/bin/env node\n")) return;
+				const dirs = (process.env.PATH ?? "").split(path.delimiter);
+				const firstAmbiguous = dirs.findIndex(dir => !isLocalAbsolutePath(dir));
+				const env = { PATH: dirs.slice(0, firstAmbiguous < 0 ? dirs.length : firstAmbiguous).join(path.delimiter) };
 				node = (await resolveLocalCommand('node "' + installation.launcher + '"', env)).command;
 			}
 		}

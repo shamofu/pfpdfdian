@@ -49,7 +49,7 @@ function openDocument(
 	} as unknown as App;
 	const settings = { ...DEFAULT_SETTINGS, defaultBuildScope: scope };
 	const preview = new PfpdfPreviewView({ app } as unknown as WorkspaceLeaf, {
-		settings, notifyPreviewBindingChanged: vi.fn(),
+		settings, pfpdf: { directory: "/installed/pfpdf" }, notifyPreviewBindingChanged: vi.fn(),
 	} as unknown as PfpdfPreviewPluginHost);
 	Object.assign(preview, { isViewOpen: true });
 	preview.bindFile(file);

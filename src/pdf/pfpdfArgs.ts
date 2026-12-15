@@ -3,10 +3,10 @@ import { parseCommandString, readPfpdfOptions, tokenizeCommandLine } from "./cli
 import { isLocalAbsolutePath } from "./pfpdfInstallation";
 import { t } from "../i18n";
 import type { BuildScope } from "../core/types";
-import { resolveLocalCommand, isExecutableFile } from "./pfpdfCommand";
+import { isExecutableFile } from "./pfpdfCommand";
 
 export interface PfpdfBuildRequest {
-	/** Command string to invoke pfpdf (e.g. "pfpdf" or a custom CLI invocation). Defaults to "pfpdf". */
+	/** Installed pfpdf launcher or Node.js and the package's declared entry point. Defaults to "pfpdf". */
 	command?: string;
 	/** Absolute path to a locally installed Chromium-compatible browser. */
 	browserPath?: string;
@@ -96,9 +96,8 @@ export function resolveBrowserOptions(config: Pick<PfpdfBuildRequest, "browserPa
 	return { browser, baseOptions: base.remaining, extraArgs: extra.remaining, explicitLogLevel: base.explicitLogLevel || extra.explicitLogLevel };
 }
 
-export async function validatePdfBuildSettings(command: string, browserPath: string, extraArgs: string): Promise<void> {
+export function validatePdfBrowserSettings(command: string, browserPath: string, extraArgs: string): void {
 	resolveBrowserOptions({ browserPath, extraArgs }, configuredCommandOptions(command), true);
-	await resolveLocalCommand(command);
 }
 
 export function buildPfpdfCliArgs(req: PfpdfBuildRequest, commandOptions: string[] = []): string[] {

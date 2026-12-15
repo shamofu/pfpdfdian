@@ -137,6 +137,7 @@ export class PfpdfEditorSuggest extends EditorSuggest<SuggestionCandidate> {
 		let bibEntries: BibEntry[] | undefined;
 		if (ctx.kind === "citation") {
 			bibEntries = await this.deps.getCitationEntries(file, doc);
+			if (!this.deps.isPreviewBound(file.path)) return [];
 		}
 
 		return buildSuggestionsForContext(ctx, { bibEntries }).slice(0, this.limit);
@@ -171,7 +172,7 @@ export class PfpdfEditorSuggest extends EditorSuggest<SuggestionCandidate> {
 		_evt: MouseEvent | KeyboardEvent,
 	): void {
 		const activeCtx = this.context;
-		if (!activeCtx) return;
+		if (!activeCtx || !this.deps.isPreviewBound(activeCtx.file.path)) return;
 
 		const { editor } = activeCtx;
 		const resolved = resolveSnippetInsertion(item.insertText);

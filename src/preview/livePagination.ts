@@ -74,8 +74,8 @@ export const livePaginationScript = String.raw`
     // Older Electron releases and pages with different column widths use whole
     // blocks. An indivisible tall block expands its sheet without losing content.
     function placeBlocks(width, height, pageArea, gap, columns, rtl, body) {
-      const toc = flow.querySelector("[data-pfpdf-template-html]") && (flow.querySelector('[data-pfpdf-slot="toc"]') || flow.querySelector(".pfpdf-toc"));
-      const units = [document.getElementById("pfpdf-header"), cover, toc, ...blocks.children, document.getElementById("pfpdf-footer")].filter(Boolean);
+      const toc = flow.querySelector('[data-pfpdf-slot="toc"]') || flow.querySelector(".pfpdf-toc");
+      const units = [cover, toc, ...blocks.children, document.getElementById("pfpdf-footer")].filter(Boolean);
       const placements = [];
       const heights = [height];
       let page = 0;
@@ -127,9 +127,7 @@ export const livePaginationScript = String.raw`
       const oldScale = scale;
       if (!measured) {
         measured = true;
-        if (flow.querySelector("[data-pfpdf-template-html]")) {
-          geometry = readTemplatePageAreas(document, { width, height }, Boolean(cover), flow.hasAttribute("data-pfpdf-slides"));
-        }
+        geometry = readTemplatePageAreas(document, { width, height }, Boolean(cover), flow.hasAttribute("data-pfpdf-slides"));
       }
       const inset = Math.min(Math.min(width, height) / 4, 18);
       const standard = { left: inset, right: inset, top: inset, bottom: inset, textLeft: inset, textRight: width - inset };
@@ -275,10 +273,8 @@ export const livePaginationScript = String.raw`
     sizeObserver?.observe(viewport);
     sizeObserver?.observe(flow);
     for (const el of blocks.children) sizeObserver?.observe(el);
-    for (const id of ["pfpdf-header", "pfpdf-footer"]) {
-      const el = document.getElementById(id);
-      if (el) sizeObserver?.observe(el);
-    }
+    const footer = document.getElementById("pfpdf-footer");
+    if (footer) sizeObserver?.observe(footer);
     new MutationObserver(changes => {
       if (changes.some(change => change.target === blocks)) {
         scanBreaks();

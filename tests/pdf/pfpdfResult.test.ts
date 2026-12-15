@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { realpathSync } from "node:fs";
 import * as path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +9,7 @@ const { spawn } = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn }));
 
 describe("pfpdf failure results", () => {
-	const script = path.resolve("scripts/e2e/stub-pfpdf.mjs");
+	const script = path.resolve("node_modules/@pfnet-research/pfpdf/dist/launcher.js");
 	const command = '"' + process.execPath + '" "' + script + '"';
 	const request = { command, browserPath: process.execPath, inputPath: "note.md", outputPath: "note.pdf" };
 	const notStarted = {
@@ -65,7 +66,7 @@ describe("pfpdf failure results", () => {
 		});
 		const runner = new PfpdfRunner();
 		expect(await runner.runDoctor(command, process.cwd())).toStrictEqual({
-			...notStarted, command: process.execPath, args: [script, "--doctor"], durationMs: 7,
+			...notStarted, command: process.execPath, args: [realpathSync.native(script), "--doctor"], durationMs: 7,
 			classification: "Failed to spawn pfpdf: launch failed", error: "launch failed",
 		});
 		expect(runner.isRunning()).toBe(false);
@@ -85,6 +86,17 @@ describe("pfpdf failure results", () => {
 		expect(await result).toMatchObject({ success: true, exitCode: 0, error: undefined });
 	});
 
+	it("discards in-flight checks when the installation is invalidated before spawn", async () => {
+		const runner = new PfpdfRunner();
+		const build = runner.build(request);
+		const doctor = runner.runDoctor(command, process.cwd());
+		runner.cancel();
+		for (const result of await Promise.all([build, doctor])) {
+			expect(result).toMatchObject({ cancelled: true, success: false, exitCode: null });
+		}
+		expect(spawn).not.toHaveBeenCalled();
+	});
+
 	it.each([
 		{
 			code: "ENOENT",
@@ -99,7 +111,7 @@ describe("pfpdf failure results", () => {
 		child.emit("error", Object.assign(new Error("read failed"), { code }));
 		child.emit("close", 0, null);
 		expect(await result).toStrictEqual({
-			...notStarted, command: process.execPath, args: [script, "--doctor"], durationMs: expect.any(Number),
+			...notStarted, command: process.execPath, args: [realpathSync.native(script), "--doctor"], durationMs: expect.any(Number),
 			stdout: "progress", stderr: "detail", classification, error,
 		});
 		expect(runner.isRunning()).toBe(false);

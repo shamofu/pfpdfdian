@@ -15,8 +15,9 @@ import type { BuildScope, PdfOutputMode } from "./core/types";
 import { t } from "./i18n";
 import { preparePfpdfBuildInput } from "./pdf/buildInputStaging";
 import { resolvePdfOutputPath } from "./pdf/pdfOutputPath";
-import { validatePdfBuildSettings } from "./pdf/pfpdfArgs";
-import type { PfpdfBuildResult } from "./pdf/pfpdfResult";
+import { validatePdfBrowserSettings } from "./pdf/pfpdfArgs";
+import { failedPfpdfResult, type PfpdfBuildResult } from "./pdf/pfpdfResult";
+import type { PfpdfAvailability } from "./pfpdfAvailability";
 import { type PfpdfRunCallbacks, PfpdfRunner } from "./pdf/pfpdfRunner";
 import { readBuildSources } from "./pdf/vaultFiles";
 import { measurePdfTemplate } from "./preview/measurePdfTemplate";
@@ -25,6 +26,7 @@ import { readPreviewTemplate, resolveTemplateArg, selectPreviewTemplate } from "
 interface PdfBuildHost {
 	readonly app: App;
 	readonly settings: PfpdfdianSettings;
+	readonly pfpdf: PfpdfAvailability;
 	saveSettings(): Promise<void>;
 }
 
@@ -44,10 +46,13 @@ export class PdfBuildController {
 		private readonly resolveTargetFile: () => TFile | null,
 	) {}
 
-	public dispose(): void {
+	public suspend(): void {
 		this.pdfRendererNotice?.close();
 		this.pdfRunner.cancel();
+	}
 
+	public dispose(): void {
+		this.suspend();
 		for (const tempPdfPath of this.sessionTempPdfs) {
 			try {
 				if (fs.existsSync(tempPdfPath)) {
@@ -84,11 +89,20 @@ export class PdfBuildController {
 	}
 
 	public async runDoctorDiagnostics(): Promise<PfpdfBuildResult> {
+		if (!await this.host.pfpdf.check()) {
+			return failedPfpdfResult({ command: this.host.settings.pfpdfCommand, args: [], classification: this.host.pfpdf.reason });
+		}
 		const cwd = this.getVaultBasePath() ?? process.cwd();
 		return this.pdfRunner.runDoctor(this.host.settings.pfpdfCommand, cwd, undefined, this.host.settings);
 	}
 
 	public async buildPdfOnDemand(options?: PdfBuildOptions): Promise<PfpdfBuildResult | null> {
+		if (!await this.host.pfpdf.check()) {
+			new Notice(this.host.pfpdf.reason);
+			return null;
+		}
+		const installation = this.host.pfpdf.installation;
+		if (!installation) return null;
 		const targetFile = options?.targetFile ?? this.resolveTargetFile();
 		if (!targetFile) {
 			new Notice(t("Open a Markdown note before running pfpdf.", "pfpdf を実行する前に Markdown ノートを開いてください。"));
@@ -103,7 +117,7 @@ export class PdfBuildController {
 
 		const { pfpdfCommand, browserPath, extraArgs } = this.host.settings;
 		try {
-			await validatePdfBuildSettings(pfpdfCommand, browserPath, extraArgs);
+			validatePdfBrowserSettings(pfpdfCommand, browserPath, extraArgs);
 		} catch (err) {
 			new Notice(err instanceof Error ? err.message : String(err));
 			return null;
@@ -160,14 +174,13 @@ export class PdfBuildController {
 			this.host.settings.hasSeenPdfRendererNotice = true;
 			await this.host.saveSettings();
 		}
+		if (this.host.pfpdf.installation !== installation) return null;
 		if (mode === "temp") this.sessionTempPdfs.add(outputPath);
 		await this.flushUnsavedMarkdownFiles(targetFile, scopeRes.scope, scopeRes.folderPath);
 
-		const preparedInput = await preparePfpdfBuildInput({
-			inputPath,
-			scope: scopeRes.scope,
-			sources: await readBuildSources(this.host.app.vault, target, inputPath),
-		});
+		const sources = await readBuildSources(this.host.app.vault, target, inputPath);
+		if (this.host.pfpdf.installation !== installation) return null;
+		const preparedInput = await preparePfpdfBuildInput({ inputPath, scope: scopeRes.scope, sources });
 
 		try {
 			const request = {
@@ -184,7 +197,8 @@ export class PdfBuildController {
 			};
 			// Capture the actual build inputs before starting the renderer. The editor
 			// may switch notes or templates while Chromium is producing this PDF.
-			const templateSnapshot = await this.readBuildTemplate(request, vaultBasePath, preparedInput.frontMatter);
+			const templateSnapshot = await this.readBuildTemplate(request, vaultBasePath, installation.directory, preparedInput.frontMatter);
+			if (this.host.pfpdf.installation !== installation) return null;
 			const result = await this.pdfRunner.build(request, options?.callbacks);
 			if (result.success && templateSnapshot) {
 				result.contentLayout = await measurePdfTemplate(document, templateSnapshot.source, templateSnapshot.selection);
@@ -247,11 +261,11 @@ export class PdfBuildController {
 
 	private async readBuildTemplate(request: {
 		command: string; cwd: string; template?: string; extraArgs: string;
-	}, vaultRoot: string, frontMatter: ParsedFrontMatter | undefined) {
+	}, vaultRoot: string, directory: string, frontMatter: ParsedFrontMatter | undefined) {
 		if (!frontMatter) return;
 		try {
 			const selection = selectPreviewTemplate(request.command, request.cwd, frontMatter, request.template, request.extraArgs, vaultRoot);
-			const { source } = await readPreviewTemplate(selection);
+			const { source } = await readPreviewTemplate(selection, directory);
 			return source ? { source, selection } : undefined;
 		} catch {
 			return undefined;

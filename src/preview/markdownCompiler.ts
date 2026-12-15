@@ -8,7 +8,6 @@ import {
 	DEFAULT_PFPDF_DIRECTION,
 	DEFAULT_PFPDF_TEMPLATE,
 	defaultPageSize,
-	isValidTemplateValue,
 } from "../core/frontmatterPresets";
 import { fnv1aHash } from "../core/hash";
 import type { DiagnosticItem } from "../core/types";
@@ -18,13 +17,12 @@ import { assembleCompiledBlocks, parseMarkdownBlocks } from "./markdownBlocks";
 import { RAW_SCRIPT_RE } from "./markdownHtml";
 import { buildReferencesFooterHtml, preprocessMathAndCitations } from "./markdownPreprocess";
 import { renderMarkdownExtensions, type PreviewRenderOptions } from "./markdownRenderers";
-import { buildHeaderHtml, prepareTemplateShell, TITLE_LINE_BREAK } from "./markdownTemplate";
-import { getTemplatePresetCss } from "./templatePresetStyles";
+import { prepareTemplateShell, TITLE_LINE_BREAK } from "./markdownTemplate";
 import type { PreviewTemplateSource } from "./templateSource";
 import { liveTemplateStyles } from "./templateStyles";
 
 export interface MarkdownCompileOptions extends PreviewRenderOptions {
-	templateSource?: PreviewTemplateSource;
+	templateSource: PreviewTemplateSource;
 	cover?: boolean;
 	toc?: boolean;
 	title?: string;
@@ -34,13 +32,12 @@ export interface MarkdownCompileOptions extends PreviewRenderOptions {
 
 export async function compileDocumentToPreview(
 	doc: CollectedDocument,
-	options: MarkdownCompileOptions = {},
+	options: MarkdownCompileOptions,
 ): Promise<CompiledDocument> {
 	const diagnostics: DiagnosticItem[] = [...doc.diagnostics];
 	const fields = doc.frontMatter.fields;
 
 	const rawTemplate = options.templateOverride?.trim() || fields.template?.trim() || DEFAULT_PFPDF_TEMPLATE;
-	const preset = isValidTemplateValue(rawTemplate) ? rawTemplate : DEFAULT_PFPDF_TEMPLATE;
 
 	const slides = doc.frontMatter.data.slides === true;
 	const pageSize = fields.page_size?.trim() || defaultPageSize(slides);
@@ -85,11 +82,12 @@ export async function compileDocumentToPreview(
 	const fileTitle = inputName.split("/").at(-1)?.replace(/\.md$/i, "") || "Document";
 	const coverTitle = options.title || fields.title || headings.find(h => h.level === 1)?.text || fileTitle;
 	const title = coverTitle.replace(TITLE_LINE_BREAK, " ").trim();
-	const shell = options.templateSource && prepareTemplateShell(options.templateSource, doc, headings, options, coverTitle);
-	const templateCss = shell && options.templateSource
-		? liveTemplateStyles(options.templateSource.css + "\n" + shell.inlineCss, pageSize)
-		: getTemplatePresetCss(preset, pageSize);
-	const headerHtml = shell?.html || buildHeaderHtml(doc, rawTemplate, headings);
+	const shell = prepareTemplateShell(options.templateSource, doc, headings, options, coverTitle);
+	if (!shell) {
+		throw new Error(t('The template body needs one usable element with data-pfpdf-slot="content".', 'テンプレートの body には本文を配置できる data-pfpdf-slot="content" 要素が 1 つ必要です。'));
+	}
+	const templateCss = liveTemplateStyles(options.templateSource.css + "\n" + shell.inlineCss, pageSize);
+	const headerHtml = shell.html;
 	const footerHtml = buildReferencesFooterHtml(preprocessed.citedOrder, bibMap);
 
 	const hasScripts = RAW_SCRIPT_RE.test(headerHtml) || RAW_SCRIPT_RE.test(footerHtml) || blocksHaveScripts;
@@ -111,7 +109,7 @@ export async function compileDocumentToPreview(
 	);
 
 	return {
-		templateShell: Boolean(shell), slides,
+		slides,
 		shellHash,
 		headerHtml,
 		blocks,

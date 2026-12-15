@@ -75,8 +75,10 @@ export async function checkChapterLifecycle(page, root) {
 	await page.getByRole("textbox", { name: "Template directory" }).fill(invalidTheme);
 	await page.locator(".suggestion-item").filter({ hasText: invalidTheme }).first().click();
 	const status = preview.locator(".pfpdfdian-template-status");
-	await status.filter({ hasText: "Simplified preview." }).waitFor();
-	assert.match(await status.innerText(), /template\.html/i);
+	await status.filter({ hasText: /template\.html/i }).waitFor();
+	assert.doesNotMatch(await status.innerText(), /simplified preview/i);
+	assert.ok(await preview.locator("iframe.pfpdf-live-iframe").evaluate(frame => frame.hidden && !frame.srcdoc));
+	assert.ok(await preview.getByRole("button", { name: "Build PDF", exact: true }).isEnabled());
 	await template.selectOption("notebook");
 	await frame.locator(".notebook-cover").waitFor({ state: "attached" });
 	await status.waitFor({ state: "hidden" });
@@ -129,7 +131,14 @@ export async function checkChapterLifecycle(page, root) {
 	await preview.getByRole("button", { name: "Preview options" }).click();
 	await preview.getByRole("checkbox", { name: "Pin preview" }).check();
 	await preview.getByRole("button", { name: "Preview options" }).click();
+	const setCommand = value => page.evaluate(async value => {
+		await globalThis.app.setting.pluginTabs.find(tab => tab.id === "pfpdfdian").setControlValue("pfpdfCommand", value);
+	}, value);
+	const previous = await page.evaluate(() => globalThis.app.plugins.plugins.pfpdfdian.settings.pfpdfCommand);
+	await setCommand("node");
+	await preview.locator(".pfpdfdian-setup-required").waitFor();
 	await removeChapter(renamed);
+	await setCommand(previous);
 	await frame.locator('[data-pfpdf-slot="title"]').filter({ hasText: "Later chapter title" }).waitFor({ state: "attached" });
 	await blocks(renamed).first().waitFor({ state: "detached" });
 	await removeChapter(first);

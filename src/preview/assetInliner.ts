@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { t } from "../i18n";
 import { createHtmlElement } from "../core/dom";
+import type { CollectedDocument } from "../core/collector";
+import { parseMarkdownBlocks } from "./markdownBlocks";
 import { parsePreviewFragment, previewElements } from "./htmlFragment";
 import { fnv1aHash } from "../core/hash";
 import { getParentFolder, normalizeVaultPath } from "../core/projectScope";
@@ -255,6 +257,32 @@ async function inlineBinaryAsset(
 	return dataUri;
 }
 
+function* assetReferences(fragment: DocumentFragment) {
+	for (const element of previewElements(fragment, "link[href], script[src], img[src]")) {
+		if (element.namespaceURI !== "http://www.w3.org/1999/xhtml") continue;
+		const tag = element.localName;
+		const url = element.getAttribute(tag === "link" ? "href" : "src")?.trim();
+		if (url && !isSpecialOrInlinedUrl(url)) yield { element, tag, url };
+	}
+}
+
+export function collectDocumentAssets(doc: CollectedDocument): Set<string> {
+	const assets = new Set<string>();
+	const add = (url: string) => {
+		if (isExternalUrl(url) || isSpecialOrInlinedUrl(url) || /^git::/i.test(url)) return;
+		const resolved = resolveVaultRelativePath(doc.baseDir, url);
+		if (resolved) assets.add(resolved);
+	};
+	const logo = doc.frontMatter.fields.logo;
+	if (typeof logo === "string") add(logo);
+	const { rawBlocks } = parseMarkdownBlocks(doc, doc.combinedMarkdown);
+	for (const { innerHtml } of rawBlocks) {
+		if (!/<(?:link|script|img)\b/i.test(innerHtml)) continue;
+		for (const { url } of assetReferences(parsePreviewFragment(innerHtml).content)) add(url);
+	}
+	return assets;
+}
+
 async function transformHtmlAssets(
 	html: string,
 	baseDir: string,
@@ -269,11 +297,7 @@ async function transformHtmlAssets(
 		from: 0, to: 0, filePath: location.filePath,
 	});
 
-	for (const element of previewElements(template.content, "link[href], script[src], img[src]")) {
-		if (element.namespaceURI !== "http://www.w3.org/1999/xhtml") continue;
-		const tag = element.localName;
-		const url = element.getAttribute(tag === "link" ? "href" : "src")?.trim();
-		if (!url || isSpecialOrInlinedUrl(url)) continue;
+	for (const { element, tag, url } of assetReferences(template.content)) {
 		const doc = element.ownerDocument;
 
 		if (isExternalUrl(url)) {

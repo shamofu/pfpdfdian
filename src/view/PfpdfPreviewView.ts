@@ -1,4 +1,4 @@
-import { ItemView, MarkdownView, Notice, TFile, type WorkspaceLeaf } from "obsidian";
+import { ItemView, MarkdownView, Notice, TFile, TFolder, type WorkspaceLeaf } from "obsidian";
 import type { BibEntry } from "../core/bibtex";
 import type { PreviewMode, PreviewPageState, PreviewZoom } from "../core/previewZoom";
 import { fnv1aHash } from "../core/hash";
@@ -31,6 +31,7 @@ import { TemplateDirectoryModal } from "./templateDirectoryModal";
 export const VIEW_TYPE_PFPDF_PREVIEW = "pfpdfdian-preview";
 
 export interface PfpdfPreviewPluginHost extends PreviewRendererHost {
+	requirePfpdf(): Promise<boolean>;
 	getFirstFolderMarkdownFile(folderPath: string): TFile | null;
 	canFollowFile(view: PfpdfPreviewView, file: TFile): boolean;
 	notifySettingsChanged(target?: DocumentTarget): void;
@@ -79,6 +80,7 @@ export class PfpdfPreviewView extends ItemView {
 	private clearanceRafWin: Window | null = null;
 	private lastStatusBarClearancePx: number | null = null;
 	private isViewOpen = false;
+	private waitingTarget: TFile | TFolder | null = null;
 
 	constructor(leaf: WorkspaceLeaf, plugin: PfpdfPreviewPluginHost) {
 		super(leaf);
@@ -94,7 +96,8 @@ export class PfpdfPreviewView extends ItemView {
 				if (this.isViewOpen) this.refreshPreview({ immediate: true });
 			},
 			sourcesCollected: files => this.syncEditorDiagnostics(files),
-			rendered: (document, issue, options) => this.showPreview(document, issue, options),
+			rendered: (document, options) => this.showPreview(document, options),
+			unavailable: reason => this.showPreviewError(reason),
 		});
 	}
 
@@ -118,7 +121,13 @@ export class PfpdfPreviewView extends ItemView {
 	public isPinned(): boolean { return this.pinned; }
 
 	public showsDocument(target: DocumentTarget): boolean {
-		return this.session.shows(target);
+		const waiting = this.waitingTarget;
+		if (!waiting) return this.session.shows(target);
+		if (this.app.vault.getAbstractFileByPath(waiting.path) !== waiting) return false;
+		if (waiting instanceof TFolder) return target.scope === "folder" && waiting.path === target.path;
+		const { defaultBuildScope, folderScopes } = this.plugin.settings;
+		const saved = resolveDocumentTarget(waiting.path, defaultBuildScope, folderScopes);
+		return saved.scope === target.scope && saved.path === target.path;
 	}
 
 	public getPrimaryFilePath(): string | null {
@@ -126,7 +135,7 @@ export class PfpdfPreviewView extends ItemView {
 	}
 
 	public isFileBound(filePath: string): boolean {
-		return this.isViewOpen && this.session.contains(filePath);
+		return this.isViewOpen && Boolean(this.plugin.pfpdf.directory) && this.session.contains(filePath);
 	}
 
 	public getBoundScopeFiles(): ReadonlySet<string> {
@@ -134,15 +143,47 @@ export class PfpdfPreviewView extends ItemView {
 	}
 
 	public async getCitationEntries(file: TFile, content: string): Promise<BibEntry[]> {
-		if (!this.isViewOpen) return [];
+		if (!this.isFileBound(file.path)) return [];
 		return this.renderer.getCitationEntries(file, content);
 	}
 
 	public override async onOpen(): Promise<void> {
 		this.isViewOpen = true;
+		this.contentEl.addClass("pfpdfdian-preview-container");
+		await this.plugin.pfpdf.check();
+		if (this.isViewOpen && !this.liveHost) this.syncSettingsFromPlugin();
+	}
+
+	private showSetup(): void {
+		if (this.liveHost) {
+			this.waitingTarget = this.pinned && this.session.target?.scope === "folder"
+				? this.app.vault.getFolderByPath(this.session.target.path) : this.session.file;
+			this.teardownPreview();
+		}
+		this.contentEl.empty();
+		const setup = this.contentEl.createDiv({ cls: "pfpdfdian-setup-required" });
+		setup.createEl("strong", { text: t("pfpdf is required", "pfpdf が必要です") });
+		const status = setup.createEl("p", { text: this.plugin.pfpdf.reason, attr: { role: "status" } });
+		setup.createEl("p", { text: t(
+			"Check Settings → pfpdfdian → pfpdf command. To install pfpdf with npm, run this in a terminal.",
+			"設定 → pfpdfdian →「pfpdf コマンド」を確認してください。未導入の場合は、ターミナルで次のコマンドを実行してインストールできます。",
+		) });
+		setup.createEl("p").createEl("code", { text: "npm install --global @pfnet-research/pfpdf" });
+		const retry = setup.createEl("button", { cls: "mod-cta", text: t("Check again", "再確認"), attr: { type: "button" } });
+		retry.addEventListener("click", () => {
+			retry.disabled = true;
+			status.setText(t("Checking the pfpdf installation…", "pfpdf のインストール先を確認しています…"));
+			void this.plugin.pfpdf.check().finally(() => {
+				status.setText(this.plugin.pfpdf.reason);
+				retry.disabled = false;
+			});
+		});
+	}
+
+	private initializePreview(): void {
 		const root = this.contentEl;
 		root.empty();
-		root.addClass("pfpdfdian-preview-container");
+		this.mode = "live";
 
 		const paneHost = root.createDiv({ cls: "pfpdfdian-pane-host" });
 		this.livePaneEl = paneHost.createDiv({ cls: "pfpdfdian-live-pane" });
@@ -191,7 +232,7 @@ export class PfpdfPreviewView extends ItemView {
 			},
 			setScripts: enabled => void this.plugin.setLivePreviewScripts(enabled),
 			toggleSync: () => void this.toggleSyncScroll(),
-			rerun: () => this.rerunScripts(),
+			rerun: () => void this.plugin.requirePfpdf().then(available => { if (available) this.rerunScripts(); }),
 			editFrontMatter: () => this.openFrontMatterForCurrentScope(),
 			openDrawer: tab => this.drawer?.openTab(tab, true),
 			toggleBuildLog: () => {
@@ -236,8 +277,10 @@ export class PfpdfPreviewView extends ItemView {
 			},
 		});
 		this.liveHost.getIframe().hidden = true;
+		this.liveHost.setZoom(this.zoom.live);
 
 		this.pdfViewer = new EmbeddedPdfViewer(this.pdfPaneEl, {
+			initialZoom: this.zoom.pdf,
 			readPdf: pdfPath => readPdfBytes(this.app.vault, this.plugin.getVaultBasePath(), pdfPath),
 			onPageState: state => this.onPageState("pdf", state),
 		});
@@ -246,19 +289,36 @@ export class PfpdfPreviewView extends ItemView {
 		this.setupStatusBarClearanceObserver();
 		this.syncToolbarState();
 
-		const activeFile = this.findInitialTargetFile();
-		if (activeFile) {
-			this.bindFile(activeFile, true);
-		}
+		const initial = this.resolveInitialTarget();
+		this.waitingTarget = null;
+		if (initial instanceof TFolder) {
+			this.session.target = { scope: "folder", path: initial.path };
+			this.syncToolbarState();
+		} else if (initial) this.bindFile(initial, true);
+	}
+
+	private resolveInitialTarget(): TFile | TFolder | null {
+		const waiting = this.waitingTarget;
+		const active = this.pinned ? null : this.findInitialTargetFile();
+		if (active && (!waiting || this.plugin.canFollowFile(this, active))) return active;
+		if (!waiting || this.app.vault.getAbstractFileByPath(waiting.path) !== waiting) return null;
+		if (waiting instanceof TFolder) return this.plugin.getFirstFolderMarkdownFile(waiting.path) ?? waiting;
+		return waiting.extension === "md" && this.plugin.canFollowFile(this, waiting) ? waiting : null;
 	}
 
 	public override onResize(): void {
 		super.onResize();
-		this.scheduleStatusBarClearanceSync();
+		if (this.liveHost) this.scheduleStatusBarClearanceSync();
 	}
 
 	public override async onClose(): Promise<void> {
 		this.isViewOpen = false;
+		this.waitingTarget = null;
+		this.teardownPreview();
+		this.plugin.notifyPreviewBindingChanged();
+	}
+
+	private teardownPreview(): void {
 		if (this.sourceWatcher) this.removeChild(this.sourceWatcher);
 		this.sourceWatcher = null;
 		this.session.clear();
@@ -271,11 +331,18 @@ export class PfpdfPreviewView extends ItemView {
 		this.controls = null;
 		this.drawer?.destroy();
 		this.drawer = null;
+		this.liveEmptyEl = this.livePaneEl = this.pdfPaneEl = this.templateStatus = null;
+		this.sync.reset();
+		this.pageStates.live = { currentPage: 0, pageCount: 0, effectiveScale: 1 };
+		this.pageStates.pdf = { currentPage: 0, pageCount: 0, effectiveScale: 1 };
 		this.renderer.clear();
-		this.plugin.notifyPreviewBindingChanged();
 	}
 
 	public bindFile(file: TFile, immediate = false): void {
+		if (!this.plugin.pfpdf.directory) {
+			if (!this.pinned) this.waitingTarget = file;
+			return;
+		}
 		const { defaultBuildScope, folderScopes } = this.plugin.settings;
 		const target = resolveDocumentTarget(file.path, defaultBuildScope, folderScopes);
 		if (!this.session.bind(file, target)) return;
@@ -307,6 +374,7 @@ export class PfpdfPreviewView extends ItemView {
 	}
 
 	public rerunScripts(): void {
+		if (!this.plugin.pfpdf.directory) return;
 		this.drawer?.clearConsole();
 		this.liveHost?.rerunScripts();
 	}
@@ -323,6 +391,15 @@ export class PfpdfPreviewView extends ItemView {
 	}
 
 	public syncSettingsFromPlugin(): void {
+		if (!this.isViewOpen) return;
+		if (!this.plugin.pfpdf.directory) {
+			this.showSetup();
+			return;
+		}
+		if (!this.liveHost) {
+			this.initializePreview();
+			return;
+		}
 		const settings = this.plugin.settings;
 		this.renderer.invalidateTemplate();
 		this.syncLivePreviewOptions();
@@ -363,6 +440,7 @@ export class PfpdfPreviewView extends ItemView {
 	}
 
 	public async triggerManualPdfBuild(exportPermanent = false): Promise<void> {
+		if (!this.plugin.pfpdf.directory && !await this.plugin.requirePfpdf()) return;
 		if (this.plugin.isPdfBuilding()) {
 			const cancelled = this.plugin.cancelPdfBuild();
 			if (cancelled) {
@@ -372,7 +450,7 @@ export class PfpdfPreviewView extends ItemView {
 			return;
 		}
 
-		const target = this.session.file ?? (this.session.target ? null : this.findInitialTargetFile());
+		const target = this.session.file ?? (this.pinned || this.session.target ? null : this.findInitialTargetFile());
 		if (!target) {
 			new Notice(t("Open a Markdown note before building a PDF.", "PDF をビルドするには、Markdown ノートを開いてください。"));
 			return;
@@ -438,13 +516,15 @@ export class PfpdfPreviewView extends ItemView {
 			if (this.drawer?.isBuildLogOpen) this.drawer.setCollapsed(true);
 			if (this.session.target !== buildDocument || !this.isViewOpen) return;
 			this.setMode("pdf");
-			if (this.pdfViewer) {
-				await this.pdfViewer.renderPdfFile(
+			const viewer = this.pdfViewer;
+			if (viewer) {
+				await viewer.renderPdfFile(
 					result.outputPath,
 					buildSourceHash,
 					result.contentLayout,
 				);
-				this.pdfViewer.updateSourceHash(this.session.latestSourceHash);
+				if (viewer !== this.pdfViewer || this.session.target !== buildDocument) return;
+				viewer.updateSourceHash(this.session.latestSourceHash);
 			}
 			new Notice(
 				exportPermanent
@@ -564,23 +644,23 @@ export class PfpdfPreviewView extends ItemView {
 		this.sync.register(this.sourceWatcher);
 
 		// Keep bottom status-bar clearance in sync across workspace layout, resize, and theme changes
-		this.registerEvent(
+		this.sourceWatcher.registerEvent(
 			this.app.workspace.on("layout-change", () => {
 				this.scheduleStatusBarClearanceSync();
 			}),
 		);
-		this.registerEvent(
+		this.sourceWatcher.registerEvent(
 			this.app.workspace.on("resize", () => {
 				this.scheduleStatusBarClearanceSync();
 			}),
 		);
-		this.registerEvent(
+		this.sourceWatcher.registerEvent(
 			this.app.workspace.on("css-change", () => {
 				this.scheduleStatusBarClearanceSync();
 			}),
 		);
 		const ownerWin = this.contentEl.ownerDocument?.defaultView ?? window;
-		this.registerDomEvent(ownerWin, "resize", () => {
+		this.sourceWatcher.registerDomEvent(ownerWin, "resize", () => {
 			this.scheduleStatusBarClearanceSync();
 		});
 	}
@@ -707,20 +787,29 @@ export class PfpdfPreviewView extends ItemView {
 		}
 	}
 
-	private showPreview(inlined: InlinedPreviewDocument, templateIssue?: string, opts?: RefreshOptions): void {
-		if (!this.liveHost) return;
-		if (this.templateStatus) {
-			this.templateStatus.hidden = !templateIssue;
-			const message = templateIssue ? t("Simplified preview. {reason}", "簡易プレビューを表示しています。{reason}", { reason: templateIssue }) : "";
-			if (this.templateStatus.textContent !== message) this.templateStatus.setText(message);
-		}
-
-		this.pdfViewer?.updateSourceHash(this.session.latestSourceHash);
-
-		this.drawer?.setPreviewDiagnostics(templateIssue ? [...inlined.diagnostics, {
-			severity: "warning", source: "preview", message: templateIssue, line: 1, from: 0, to: 0,
+	private showPreviewError(reason: string): void {
+		if (!this.liveHost || !this.templateStatus) return;
+		this.liveHost.clearDocument();
+		this.liveHost.getIframe().hidden = true;
+		if (this.liveEmptyEl) this.liveEmptyEl.hidden = true;
+		this.templateStatus.setText(reason);
+		this.templateStatus.hidden = false;
+		this.sync.reset();
+		this.drawer?.clearConsole();
+		this.drawer?.setPreviewDiagnostics([{
+			severity: "error", source: "preview", message: reason, line: 1, from: 0, to: 0,
 			filePath: this.session.primaryFilePath ?? undefined,
-		}] : inlined.diagnostics);
+		}]);
+		this.pdfViewer?.updateSourceHash(this.session.latestSourceHash);
+		this.onPageState("live", { currentPage: 0, pageCount: 0, effectiveScale: 1 });
+		this.syncToolbarState();
+	}
+
+	private showPreview(inlined: InlinedPreviewDocument, opts?: RefreshOptions): void {
+		if (!this.liveHost || !this.plugin.pfpdf.directory) return;
+		if (this.templateStatus) this.templateStatus.hidden = true;
+		this.pdfViewer?.updateSourceHash(this.session.latestSourceHash);
+		this.drawer?.setPreviewDiagnostics(inlined.diagnostics);
 
 		if (inlined.blockedExternalResources.length > 0) {
 			const noticeKey = inlined.blockedExternalResources.slice().sort().join("|");

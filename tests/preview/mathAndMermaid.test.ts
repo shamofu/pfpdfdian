@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { collectDocument } from "../../src/core/collector";
 import { compileDocumentToPreview } from "../../src/preview/markdownCompiler";
 import { createPreviewRenderCache } from "../../src/preview/previewRenderCache";
+import { templateSource } from "./templateFixture";
 
 describe("compileDocumentToPreview", () => {
 	it("renders MathJax and Mermaid via injectable async renderers with LRU memoization", async () => {
@@ -35,6 +37,7 @@ describe("compileDocumentToPreview", () => {
 
 		const cache = createPreviewRenderCache(16);
 		const first = await compileDocumentToPreview(collected, {
+			templateSource,
 			renderMath,
 			renderMermaid,
 			cache,
@@ -59,6 +62,7 @@ describe("compileDocumentToPreview", () => {
 
 		// Second compile with identical content must hit LRU cache
 		await compileDocumentToPreview(collected, {
+			templateSource,
 			renderMath,
 			renderMermaid,
 			cache,
@@ -68,8 +72,8 @@ describe("compileDocumentToPreview", () => {
 
 		// Also verify implicit per-renderer LRU cache when no explicit cache object is passed
 		const renderMathImplicit = vi.fn(async (tex: string) => `<math>${tex}</math>`);
-		await compileDocumentToPreview(collected, { renderMath: renderMathImplicit });
-		await compileDocumentToPreview(collected, { renderMath: renderMathImplicit });
+		await compileDocumentToPreview(collected, { templateSource, renderMath: renderMathImplicit });
+		await compileDocumentToPreview(collected, { templateSource, renderMath: renderMathImplicit });
 		expect(renderMathImplicit).toHaveBeenCalledTimes(2);
 	});
 });

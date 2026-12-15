@@ -1,5 +1,6 @@
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const BLANK_PFPDF_KEY_RE =
@@ -158,9 +159,35 @@ export function runStubCli(argv) {
 	return 0;
 }
 
+async function streamBuildLog(args) {
+	const mode = args[args.indexOf("--fixture-mode") + 1];
+	const directory = args[args.indexOf("--fixture-directory") + 1];
+
+	async function waitForFile(name) {
+		const file = join(directory, name);
+		const deadline = Date.now() + 45_000;
+		while (!existsSync(file)) {
+			if (Date.now() >= deadline) throw new Error("Timed out waiting for " + name);
+			await delay(25);
+		}
+	}
+
+	process.stdout.write(Array.from({ length: 100 }, (_, i) => `${mode} output ${i + 1}\n`).join(""));
+	process.stderr.write("組版の途中経過\n");
+	await waitForFile("continue");
+	process.stdout.write(mode + " next page\n");
+	await waitForFile("finish");
+	if (mode === "failure") {
+		process.stderr.write("fixture rendering failed\n");
+		return 2;
+	}
+	return runStubCli(args);
+}
+
 if (
 	process.argv[1] &&
 	import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
-	process.exitCode = runStubCli(process.argv.slice(2));
+	const args = process.argv.slice(2);
+	process.exitCode = args.includes("--fixture-mode") ? await streamBuildLog(args) : runStubCli(args);
 }

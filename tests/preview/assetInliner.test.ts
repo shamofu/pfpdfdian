@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { collectDocument } from "../../src/core/collector";
 import {
 	inlinePreviewAssets,
+	collectDocumentAssets,
 	type AssetReader,
 	type BinaryDataUriCacheEntry,
 } from "../../src/preview/assetInliner";
 import { compileDocumentToPreview } from "../../src/preview/markdownCompiler";
+import { templateSource } from "./templateFixture";
 
 function createMemoryReader(files: {
 	text?: Record<string, string>;
@@ -23,6 +25,17 @@ function createMemoryReader(files: {
 }
 
 describe("inlinePreviewAssets", () => {
+	it("tracks local PDF sources without a Live template or script execution", () => {
+		const content = [
+			"---", "logo: ./brand.png", "---", "![plot](./plot%201.png)", "",
+			'<script src="plot.js"></script>', '<link rel="stylesheet" href="style.css">', "",
+			'![remote](https://example.invalid/a.jpg)', '![outside](../../outside.png)', "",
+			'`<img src="example.png">`',
+		].join("\n");
+		const doc = collectDocument([{ path: "book/doc.md", content }], "book/doc.md", "file");
+		expect(collectDocumentAssets(doc)).toEqual(new Set(["book/brand.png", "book/plot 1.png", "book/plot.js", "book/style.css"]));
+	});
+
 	it("inlines Vault-relative images and frontmatter logo as base64 data URIs and enforces 10MB cap", async () => {
 		const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 		const hugeBytes = new Uint8Array(10 * 1024 * 1024 + 16);
@@ -43,7 +56,7 @@ describe("inlinePreviewAssets", () => {
 			"reports/doc.md",
 			"file",
 		);
-		const compiled = await compileDocumentToPreview(collected, {});
+		const compiled = await compileDocumentToPreview(collected, { templateSource });
 		const reader = createMemoryReader({
 			binary: {
 				"reports/brand.png": pngBytes,
@@ -72,7 +85,7 @@ describe("inlinePreviewAssets", () => {
 	it("tracks the full contents and presence of body images independently of Live Preview reloads", async () => {
 		const path = "notes/picture.png";
 		const collected = collectDocument([{ path: "notes/doc.md", content: "![Picture](picture.png)" }], "notes/doc.md", "file");
-		const compiled = await compileDocumentToPreview(collected, {});
+		const compiled = await compileDocumentToPreview(collected, { templateSource });
 		const binary: Record<string, Uint8Array> = {};
 		const options = {
 			baseDir: "notes",
@@ -128,7 +141,7 @@ describe("inlinePreviewAssets", () => {
 			"docs/main.md",
 			"file",
 		);
-		const compiled = await compileDocumentToPreview(collected, {});
+		const compiled = await compileDocumentToPreview(collected, { templateSource });
 
 		const runWithAssets = (chartCode: string, extraCss: string) =>
 			inlinePreviewAssets(compiled, {
@@ -164,7 +177,7 @@ describe("inlinePreviewAssets", () => {
 
 	it("resolves parsed attributes and leaves markup examples in raw text and comments alone", async () => {
 		const collected = collectDocument([{ path: "chapter.md", content: "Body" }], "chapter.md", "file");
-		const compiled = await compileDocumentToPreview(collected, {});
+		const compiled = await compileDocumentToPreview(collected, { templateSource });
 		const example = '<img src="example.png">';
 		const constructed = vi.fn();
 		customElements.define("pfpdf-asset-example", class extends HTMLElement {
@@ -207,7 +220,7 @@ describe("inlinePreviewAssets", () => {
 			"doc.md",
 			"file",
 		);
-		const compiled = await compileDocumentToPreview(collected, {});
+		const compiled = await compileDocumentToPreview(collected, { templateSource });
 		const emptyReader = createMemoryReader({});
 
 		const offline = await inlinePreviewAssets(compiled, {

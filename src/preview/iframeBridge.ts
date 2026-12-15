@@ -6,7 +6,6 @@ import { parsePreviewFragment, previewElements } from "./htmlFragment";
 import { buildHeadBridgeScript, buildRuntimeBridgeScript } from "./iframeBridgeScript";
 
 export interface PreviewBridgeDocument {
-	templateShell?: boolean;
 	slides?: boolean;
 	lang: string;
 	dir: string;
@@ -102,9 +101,7 @@ export function buildPreviewSrcdoc(
 		.join("\n");
 	const liveContent = '<div id="pfpdf-blocks" class="pfpdf-source-file"' + (doc.slides ? ' data-pfpdf-slide="content"' : "") + '>' + blocksHtml +
 		'</div><footer id="pfpdf-footer">' + footerHtml + '</footer>';
-	const bodyMarkup = doc.templateShell
-		? headerHtml.replace("<!--pfpdfdian-live-content-->", () => liveContent)
-		: '<header id="pfpdf-header">' + headerHtml + '</header>' + liveContent;
+	const bodyMarkup = headerHtml.replace("<!--pfpdfdian-live-content-->", () => liveContent);
 
 	const headBridge = buildHeadBridgeScript(options.instanceId);
 	const runtimeBridge = buildRuntimeBridgeScript(

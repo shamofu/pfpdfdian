@@ -61,29 +61,29 @@ describe("local template resolution", () => {
 		expect(resolveTemplateArg("academic", root, cwd)).toBe("academic");
 	});
 
-	it.each([
-		["pfpdf.cmd", '"%~dp0\\..\\node_modules\\@pfnet-research\\pfpdf\\dist\\launcher.js"'],
-		["pfpdf.cmd", '"%dp0%\\..\\node_modules\\@pfnet-research\\pfpdf\\dist\\launcher.js"'],
-		["pfpdf", '"$basedir_abs"/\'../node_modules/@pfnet-research/pfpdf/dist/launcher.js\''],
-	])("reads a bundled preset through an installed %s shim", async (name, invocation) => {
-		const shim = path.join(root, "bin", name);
-		const pkg = path.join(root, "node_modules", "@pfnet-research", "pfpdf");
-		const templates = path.join(pkg, "resources", "templates");
+	it.each(["--template=git::https://example.invalid/t.git", "--template-preset=book"])("does not fall back to the default preset for %s", async args => {
+		await makeTemplate(path.join(root, "resources", "templates", "default"));
+		const selected = selectPreviewTemplate("pfpdf", root, note(), undefined, args);
+		expect((await readPreviewTemplate(selected, root)).reason).toMatch(/invalid/);
+	});
+
+	it.each(["template.html", "style.css"])("rejects invalid UTF-8 in %s", async file => {
+		await makeTemplate(root);
+		await fs.appendFile(path.join(root, file), Buffer.from([0xff]));
+		expect((await readPreviewTemplate(selection(root), root)).reason).toContain("UTF-8");
+	});
+
+	it("reads the bundled preset from the verified package and watches its shared CSS", async () => {
+		const templates = path.join(root, "resources", "templates");
 		await makeTemplate(path.join(templates, "academic"), '@import "../common.css";');
-		await Promise.all([
-			put(path.join(templates, "common.css"), ".shared { color: purple }"),
-			put(path.join(pkg, "dist", "launcher.js"), ""),
-			put(path.join(pkg, "package.json"), JSON.stringify({ name: "@pfnet-research/pfpdf", bin: { pfpdf: "dist/launcher.js" } })),
-			put(shim, "node " + invocation),
-		]);
-		const command = '"' + shim + '"';
+		await put(path.join(templates, "common.css"), ".shared { color: purple }");
 		const changed = vi.fn();
 		cache = new PreviewTemplateCache(changed);
-		const selected = selection("academic", command);
-		expect((await cache.resolve(selected)).source?.css).toContain("color: purple");
+		const selected = selection("academic");
+		expect((await cache.resolve(selected, root)).source?.css).toContain("color: purple");
 		await put(path.join(templates, "common.css"), ".shared { color: green }");
 		await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
-		expect((await cache.resolve(selected)).source?.css).toContain("color: green");
+		expect((await cache.resolve(selected, root)).source?.css).toContain("color: green");
 	});
 
 	it("expands imported CSS with its cascade conditions and resolves assets from the imported file", async () => {
@@ -91,7 +91,7 @@ describe("local template resolution", () => {
 		await makeTemplate(dir, '@import url("parts/print.css?v=2") layer(paper) supports(display: grid) print;');
 		await put(path.join(dir, "parts", "print.css"), '.mark { background: url("../media/ink.svg#mark") }');
 		await put(path.join(dir, "media", "ink.svg"), "<svg/>");
-		const { source } = await readPreviewTemplate(selection(dir));
+		const { source } = await readPreviewTemplate(selection(dir), root);
 		expect(source?.css).toMatch(/@layer paper\s*\{\s*@supports \(display: grid\)\s*\{\s*@media print/);
 		expect(source?.css).toContain("data:image/svg+xml;base64,PHN2Zy8+#mark");
 		expect(source?.css).not.toContain("@import");
@@ -108,53 +108,49 @@ describe("local template resolution", () => {
 			'<img src=../private.svg></picture><main data-pfpdf-slot="content"></main>'));
 		const changed = vi.fn();
 		cache = new PreviewTemplateCache(changed);
-		const { source } = await cache.resolve(selection(dir));
+		const { source } = await cache.resolve(selection(dir), root);
 		expect(source?.html).toContain('src="data:image/svg+xml;base64,PHN2Zy8+#symbol"');
 		expect(source?.html).toContain('srcset="data:image/svg+xml;base64,PHN2Zy8+ 1x, https://example.test/logo.svg 2x"');
 		expect(source?.html).toContain('<img src="data:,">');
 		await put(logo, "<svg>updated</svg>");
 		await vi.waitFor(() => expect(changed).toHaveBeenCalled());
-		expect((await cache.resolve(selection(dir))).source?.key).not.toBe(source?.key);
+		expect((await cache.resolve(selection(dir), root)).source?.key).not.toBe(source?.key);
 	});
 
 	it("explains unsupported sources and unusable local files", async () => {
-		const git = await readPreviewTemplate(selection("git::https://example.test/templates.git"));
+		const git = await readPreviewTemplate(selection("git::https://example.test/templates.git"), root);
 		expect(git.reason).toMatch(/Git templates.*PDF builds/);
 		const invalid = selectPreviewTemplate("pfpdf", root, note("template: ./local"), "academic", "");
-		expect((await readPreviewTemplate(invalid)).reason).toContain("bundled presets");
+		expect((await readPreviewTemplate(invalid, root)).reason).toContain("bundled presets");
 		const dir = path.join(root, "theme");
 		await makeTemplate(dir);
 		for (const body of ['<main></main>', '<main data-pfpdf-slot="content"></main><aside data-pfpdf-slot="content"></aside>',
 			'<header data-pfpdf-slot="cover"><main data-pfpdf-slot="content"></main></header>']) {
 			await put(path.join(dir, "template.html"), html(body));
-			expect((await readPreviewTemplate(selection(dir))).reason).toContain('data-pfpdf-slot="content"');
+			expect((await readPreviewTemplate(selection(dir), root)).reason).toContain('data-pfpdf-slot="content"');
 		}
 		await makeTemplate(dir);
 		await fs.unlink(path.join(dir, "vivliostyle.css"));
-		expect((await readPreviewTemplate(selection(dir))).reason).toContain("vivliostyle.css");
+		expect((await readPreviewTemplate(selection(dir), root)).reason).toContain("vivliostyle.css");
 	});
 
-	it("loads the selected slide variant and shared slide stylesheet through an explicit Node launcher", async () => {
-		const pkg = path.join(root, "node_modules", "@pfnet-research", "pfpdf");
-		const script = path.join(pkg, "dist", "launcher.js");
-		const templates = path.join(pkg, "resources", "templates");
+	it("loads the selected slide variant and shared slide stylesheet from the verified package", async () => {
+		const templates = path.join(root, "resources", "templates");
 		const preset = path.join(templates, "default");
 		await makeTemplate(preset);
 		await Promise.all([
-			put(script, ""),
-			put(path.join(pkg, "package.json"), JSON.stringify({ name: "@pfnet-research/pfpdf", bin: { pfpdf: "dist/launcher.js" } })),
 			put(path.join(templates, "slides.css"), ".slide { width: 960pt }"),
 			put(path.join(preset, "slides-template.html"), html('<main data-pfpdf-slot="content">slide variant</main>')),
 			put(path.join(preset, "slides-style.css"), ".inside { margin: 0 }"),
 		]);
-		const selected = selectPreviewTemplate('node "' + script + '"', root, note("slides: true"), undefined, "");
-		const { source } = await readPreviewTemplate(selected);
+		const selected = selectPreviewTemplate("pfpdf", root, note("slides: true"), undefined, "");
+		const { source } = await readPreviewTemplate(selected, root);
 		expect(source?.html).toBe(html('<main data-pfpdf-slot="content">slide variant</main>'));
 		expect(source?.css).toContain(".slide");
 		expect(source?.css).toContain(".inside");
 		expect(source?.css).not.toContain(".body");
 		await fs.unlink(path.join(preset, "slides-template.html"));
-		expect((await readPreviewTemplate(selected)).reason).toContain("slides-template.html");
+		expect((await readPreviewTemplate(selected, root)).reason).toContain("slides-template.html");
 	});
 
 	it("caches across edits, invalidates replaced imports, and stops watching a deselected template", async () => {
@@ -167,40 +163,40 @@ describe("local template resolution", () => {
 		const changed = vi.fn();
 		cache = new PreviewTemplateCache(changed);
 		const selected = selection(a);
-		const first = cache.resolve(selected);
-		expect(cache.resolve({ ...selected, title: "Next title" })).toBe(first);
+		const first = cache.resolve(selected, root);
+		expect(cache.resolve({ ...selected, title: "Next title" }, root)).toBe(first);
 		const { source: original } = await first;
 		expect(original?.css).toContain("margin: 2px");
 		const replacement = path.join(a, "sub", "replacement.css");
 		await put(replacement, "p { margin: 4px }");
 		await fs.rename(replacement, imported);
 		await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
-		const { source: updated } = await cache.resolve(selected);
+		const { source: updated } = await cache.resolve(selected, root);
 		expect(updated?.css).toContain("margin: 4px");
 		expect(updated?.key).not.toBe(original?.key);
-		const forB = cache.resolve(selection(b));
+		const forB = cache.resolve(selection(b), root);
 		await forB;
 		await put(imported, "p { margin: 6px }");
-		expect(cache.resolve(selection(b))).toBe(forB);
+		expect(cache.resolve(selection(b), root)).toBe(forB);
 	});
 
 	it("retries missing template files and confines local assets and imports to their template root", async () => {
 		const dir = path.join(root, "theme");
 		cache = new PreviewTemplateCache(vi.fn());
-		expect((await cache.resolve(selection(dir))).reason).toContain("theme");
+		expect((await cache.resolve(selection(dir), root)).reason).toContain("theme");
 		await makeTemplate(dir, '.mark { background: url("../outside.svg"), url("large.png"), url("bad%") }');
 		await put(path.join(root, "outside.svg"), "outside");
 		await put(path.join(dir, "large.png"), "");
 		await fs.truncate(path.join(dir, "large.png"), 10 * 1024 * 1024 + 1);
 		const files = new Set<string>();
-		const { source } = await readPreviewTemplate(selection(dir), files);
+		const { source } = await readPreviewTemplate(selection(dir), root, files);
 		expect(source?.css.match(/data:,/g)).toHaveLength(3);
 		expect(files.has(path.join(root, "outside.svg"))).toBe(false);
-		expect((await cache.resolve(selection(dir))).source?.key).toBe(source?.key);
+		expect((await cache.resolve(selection(dir), root)).source?.key).toBe(source?.key);
 		await put(path.join(dir, "style.css"), '@import "../outside.css";');
 		await put(path.join(root, "outside.css"), ".outside { color: red }");
-		expect((await readPreviewTemplate(selection(dir))).reason).toContain("outside.css");
-		const { source: shared } = await readPreviewTemplate({ ...selection(dir), vaultRoot: root });
+		expect((await readPreviewTemplate(selection(dir), root)).reason).toContain("outside.css");
+		const { source: shared } = await readPreviewTemplate({ ...selection(dir), vaultRoot: root }, root);
 		expect(shared?.css).toContain(".outside { color: red }");
 	});
 
@@ -212,7 +208,7 @@ describe("local template resolution", () => {
 		await put(path.join(dir, "nested", "print.css"), "@page { margin: 10mm }");
 		await put(path.join(dir, "extra.css"), "main { max-width: 16cm }");
 		const files = new Set<string>();
-		const { source } = await readPreviewTemplate(selection(dir), files);
+		const { source } = await readPreviewTemplate(selection(dir), root, files);
 		expect(source?.css).toMatch(/@media print\s*\{\s*@page\s*\{\s*margin: 10mm.*max-width: 16cm.*max-width: 15cm/s);
 		expect(source?.html).toContain('data-pfpdf-slot="content"');
 		expect(source?.html).not.toMatch(/<style|<link/);

@@ -15,6 +15,8 @@ import { checkFolderDocument } from "./folder-document.mjs";
 import { checkFrontMatterPresets } from "./frontmatter-presets.mjs";
 import { checkDisabledScripts, checkIncrementalEdit, checkLiveMultipageZoom, checkLivePreview, checkPaginatedEditorSync } from "./live-preview.mjs";
 import { checkPdfBuildAndViewer, checkPdfBuildEmptyFrontmatter } from "./pdf-viewer.mjs";
+import { installStubPfpdf } from "./pfpdf-fixture.mjs";
+import { checkPfpdfRequired } from "./pfpdf-required.mjs";
 import { checkOfflinePdf, checkTemplateNetwork, installedBrowserPath, startOfflineProxy } from "./policy-checks.mjs";
 import { selectZoom } from "./preview-layout.mjs";
 import { createResults, prepareResultsDirectory } from "./results.mjs";
@@ -73,7 +75,9 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 		);
 
 		await recordCheck("plugin-clean-load", () => checkCleanLoad(page, distManifest, resultsDir));
-		await recordCheck("searchable-plugin-settings", () => checkSearchableSettings(page, root));
+		const stub = await installStubPfpdf(join(runtime, "stub pfpdf"));
+		await recordCheck("searchable-plugin-settings", () => checkSearchableSettings(page, stub));
+		await recordCheck("pfpdf-required", () => checkPfpdfRequired(page, runtime));
 
 		let initialBootId = "";
 		await recordCheck("live-preview-render-and-sandbox", async () => {
@@ -91,7 +95,7 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 		await recordCheck("paginated-editor-preview-sync", () => checkPaginatedEditorSync(page));
 		await recordCheck("offline-template-resources", () => checkTemplateNetwork(page, runtime));
 
-		await recordCheck("pdf-build-and-embedded-viewer", () => checkPdfBuildAndViewer(page, root, resultsDir));
+		await recordCheck("pdf-build-and-embedded-viewer", () => checkPdfBuildAndViewer(page, stub, resultsDir));
 
 		await recordCheck("pdf-build-empty-frontmatter", () => checkPdfBuildEmptyFrontmatter(page, runtime));
 
@@ -114,8 +118,8 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 			return "The saved executable reappeared in Settings after a full Obsidian process restart in the same isolated profile.";
 		});
 		await recordCheck("offline-pdf-build-and-export", () => checkOfflinePdf(page, selectedBrowser, browserCache));
-		await recordCheck("live-cli-log", () => checkBuildLog(page, root, runtime, selectedBrowser));
-		await recordCheck("japanese-plugin-interface", () => checkJapaneseInterface(page, browserCache, root, resultsDir, selectedBrowser));
+		await recordCheck("live-cli-log", () => checkBuildLog(page, stub, runtime, selectedBrowser));
+		await recordCheck("japanese-plugin-interface", () => checkJapaneseInterface(page, browserCache, root, resultsDir, selectedBrowser, stub));
 
 		await recordCheck("runtime-health-and-artifact-identity", () => results.checkArtifactIdentity(environment, application.obsidian));
 		await results.writeReport(distManifest.version, application.obsidian);

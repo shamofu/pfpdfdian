@@ -12,6 +12,7 @@ async function openBuildNote(page, command, browserPath, note, showNotice = fals
 		});
 		await plugin.saveSettings();
 		for (const leaf of workspace.getLeavesOfType("pfpdfdian-preview")) leaf.detach();
+		plugin.notifySettingsChanged();
 		const file = await vault.create(note, "# PDF\n\nBuild log test.\n");
 		const editor = workspace.getLeaf("tab");
 		await editor.openFile(file);
@@ -23,8 +24,7 @@ async function openBuildNote(page, command, browserPath, note, showNotice = fals
 	return preview;
 }
 
-export async function checkBuildLog(page, root, runtime, browserPath) {
-	const command = `"${process.execPath}" "${join(root, "tests/e2e/fixtures/streaming-pfpdf.mjs")}"`;
+export async function checkBuildLog(page, command, runtime, browserPath) {
 	const preview = await openBuildNote(page, command, browserPath, "Streaming log.md");
 	const toggle = preview.getByRole("button", { name: "Toggle build log", exact: true });
 	const build = preview.getByRole("button", { name: "Build PDF", exact: true });
@@ -125,8 +125,7 @@ export async function checkBuildLog(page, root, runtime, browserPath) {
 	return "Read both CLI streams before process exit, resized with keyboard and pointer, preserved scroll position, and checked log visibility after success, failure and cancellation.";
 }
 
-export async function checkJapaneseBuild(page, root, browserPath) {
-	const command = `"${process.execPath}" "${join(root, "scripts/e2e/stub-pfpdf.mjs")}"`;
+export async function checkJapaneseBuild(page, command, browserPath) {
 	const preview = await openBuildNote(page, command, browserPath, "日本語の確認.md", true);
 	const buildName = "PDF をビルド";
 	await preview.getByRole("button", { name: buildName, exact: true }).click();

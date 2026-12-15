@@ -8,7 +8,7 @@ import { browserLocations, discoverInstalledBrowsers } from "../../src/pdf/brows
 import { readPfpdfInstallation } from "../../src/pdf/pfpdfInstallation";
 import { readNodeArchitecture } from "../../src/pdf/nodeArchitecture";
 import { PfpdfRunner } from "../../src/pdf/pfpdfRunner";
-import { resolveLocalCommand } from "../../src/pdf/pfpdfCommand";
+import { resolveInstalledPfpdf, resolveLocalCommand } from "../../src/pdf/pfpdfCommand";
 
 const platform = process.platform;
 const requireHere = createRequire(import.meta.url);
@@ -94,6 +94,18 @@ describe("browser discovery", () => {
 		}
 	});
 
+	it.skipIf(platform === "win32")("runs a linked POSIX shim from the directory whose target was verified", async () => {
+		await installation();
+		const launcher = path.join(root, "node_modules", "@pfnet-research", "pfpdf", "dist", "launcher.js");
+		await put(launcher, "#!/usr/bin/env node\nthrow Error('unexpected execution')");
+		const shim = await installNpmShim(launcher);
+		const alias = path.join(root, "alias.js");
+		await fs.symlink(shim, alias);
+		const resolved = await resolveInstalledPfpdf('"' + alias + '"');
+		expect(resolved.command.command).toBe(await fs.realpath(shim));
+		await expect(resolveInstalledPfpdf('node "' + alias + '"')).rejects.toThrow(/could not verify/i);
+	});
+
 	it("recognizes the installed npm/pnpm launcher without running its code", async () => {
 		const name = platform === "win32" ? "pfpdf.cmd" : "pfpdf";
 		const shim = path.resolve("node_modules", ".bin", name);
@@ -101,6 +113,12 @@ describe("browser discovery", () => {
 		const result = await discoverInstalledBrowsers('"' + shim + '"', current);
 		const install = await readPfpdfInstallation(shim);
 		expect(install?.declaredLauncher).toBe(true);
+		const files = new Set<string>();
+		const resolved = await resolveInstalledPfpdf('"' + shim + '"', undefined, files);
+		expect(resolved.directory).toBe(install?.directory);
+		expect(files).toContain(shim);
+		expect(files).toContain(install?.launcher);
+		expect(files).toContain(path.join(resolved.directory, "package.json"));
 		if (platform === "win32" && (await fs.readFile(shim, "utf8")).includes("@SET \"NODE_PATH=")) {
 			const inherited = path.join(root, "existing node modules");
 			const resolved = await resolveLocalCommand('"' + shim + '"', { ...process.env, NODE_PATH: inherited });

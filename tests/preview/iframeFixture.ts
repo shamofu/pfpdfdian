@@ -6,7 +6,9 @@ export function createSampleDoc(): PreviewBridgeDocument {
 		dir: "auto",
 		title: "Live Preview Test",
 		templateCss: "body { color: #111; }",
-		headerHtml: '<section class="pfpdf-cover"><h1>Live Preview Test</h1></section>',
+		headerHtml: '<div data-pfpdf-template-html><div data-pfpdf-template-body>' +
+			'<header data-pfpdf-slot="cover"><h1>Live Preview Test</h1></header>' +
+			'<main data-pfpdf-slot="content"><!--pfpdfdian-live-content--></main></div></div>',
 		blocks: [
 			{
 				id: "blk-0",

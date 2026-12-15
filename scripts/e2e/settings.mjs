@@ -44,12 +44,11 @@ export async function checkCleanLoad(page, distManifest, resultsDir) {
 	return `Loaded pfpdfdian v${info.version} with ${info.registeredCommands.length} commands and clean defaults.`;
 }
 
-export async function checkSearchableSettings(page, root) {
+export async function checkSearchableSettings(page, stub) {
 	await page.evaluate(() => {
 		globalThis.app.setting.open();
 		globalThis.app.setting.openTabById("pfpdfdian");
 	});
-	const stub = `"${process.execPath}" "${join(root, "scripts", "e2e", "stub-pfpdf.mjs")}"`;
 	try {
 		const settingsPage = await waitFor(async () => {
 			for (const candidate of page.context().pages()) {
@@ -91,11 +90,11 @@ export async function checkSearchableSettings(page, root) {
 	return "Rendered plugin settings, persisted normalized values, and ran the CLI diagnostic from the settings tab.";
 }
 
-export async function checkJapaneseInterface(page, browserCache, root, resultsDir, selectedBrowser) {
+export async function checkJapaneseInterface(page, browserCache, root, resultsDir, selectedBrowser, stub) {
 	await page.evaluate(() => localStorage.setItem("language", "ja"));
 	await page.reload({ waitUntil: "commit" });
 	await waitForPluginReady(page, 30_000);
 	await checkJapaneseBrowserPicker(page, browserCache, root, resultsDir);
-	await checkJapaneseBuild(page, root, selectedBrowser);
+	await checkJapaneseBuild(page, stub, selectedBrowser);
 	return "Opened Japanese settings and disclosure, selected a cached browser with a wrapped, left-aligned path, and built a PDF with the original CLI output.";
 }

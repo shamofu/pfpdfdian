@@ -29,17 +29,32 @@ function generatedShim(shim: string, target: string): boolean {
 	return knownShims.has(createHash("sha256").update(program).digest("hex"));
 }
 
+const entryPoint = /[/\\]dist[/\\](?:launcher|cli)\.js$/;
+
+function trackEntry(pathname: string, files?: Set<string>): void {
+	if (!files) return;
+	files.add(pathname);
+	// Replacing a pnpm package link can leave a watch on the previous target.
+	if (entryPoint.test(pathname)) {
+		const dist = path.dirname(pathname);
+		files.add(dist);
+		files.add(path.dirname(dist));
+	}
+}
+
 /** Inspect an installed entry point or npm/pnpm shim without invoking it. */
 export async function readPfpdfInstallation(executable: string, files?: Set<string>) {
 	if (!isLocalAbsolutePath(executable)) return;
-	files?.add(executable);
-	let launcher = await fs.realpath(executable);
-	if (!isLocalAbsolutePath(launcher)) return;
+	trackEntry(executable, files);
+	const resolved = await fs.realpath(executable);
+	if (!isLocalAbsolutePath(resolved)) return;
+	let launcher = resolved;
 	let forwarded = true;
 	let shimDirectory: string | undefined;
 	let nodePathPrefix: string | undefined;
-	if (!/[/\\]dist[/\\](?:launcher|cli)\.js$/.test(launcher)) {
+	if (!entryPoint.test(launcher)) {
 		if (!/^pfpdf(?:\.(?:cmd|bat|ps1))?$/i.test(path.basename(launcher))) return;
+		files?.add(launcher);
 		const file = await fs.stat(launcher);
 		if (!file.isFile() || file.size > 64 * 1024) return;
 		const shim = await fs.readFile(launcher, "utf8");
@@ -55,21 +70,25 @@ export async function readPfpdfInstallation(executable: string, files?: Set<stri
 		shimDirectory = path.dirname(launcher);
 		const target = path.resolve(shimDirectory, local);
 		if (!isLocalAbsolutePath(target)) return;
+		trackEntry(target, files);
 		launcher = await fs.realpath(target);
-		if (!isLocalAbsolutePath(launcher)) return;
+		if (!isLocalAbsolutePath(launcher) || !entryPoint.test(launcher)) return;
 	}
-	files?.add(launcher);
+	trackEntry(launcher, files);
+	if (!(await fs.stat(launcher)).isFile()) return;
 	const directory = path.dirname(path.dirname(launcher));
 	const manifest = path.join(directory, "package.json");
 	files?.add(manifest);
 	const canonical = await fs.realpath(manifest);
 	if (!isLocalAbsolutePath(canonical)) return;
+	files?.add(canonical);
+	if (!(await fs.stat(canonical)).isFile()) return;
 	const pkg: unknown = JSON.parse(await fs.readFile(canonical, "utf8"));
 	if (!pkg || typeof pkg !== "object" || !("name" in pkg) || pkg.name !== "@pfnet-research/pfpdf") return;
 	if (!("bin" in pkg) || !pkg.bin || typeof pkg.bin !== "object" || !("pfpdf" in pkg.bin)) return;
 	if (typeof pkg.bin.pfpdf !== "string" || !pkg.bin.pfpdf) return;
 	return {
-		directory, launcher, shimDirectory, nodePathPrefix,
+		directory, executable: resolved, launcher, shimDirectory, nodePathPrefix,
 		declaredLauncher: forwarded && path.resolve(directory, pkg.bin.pfpdf) === launcher,
 		version: "version" in pkg && typeof pkg.version === "string" ? pkg.version : undefined,
 	};

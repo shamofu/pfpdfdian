@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildPfpdfCliArgs, getBrowserPathSources, validatePdfBuildSettings } from "../../src/pdf/pfpdfArgs";
+import { buildPfpdfCliArgs, getBrowserPathSources, validatePdfBrowserSettings } from "../../src/pdf/pfpdfArgs";
 
 describe("getBrowserPathSources", () => {
 	it("finds the setting supplying a browser before the configured CLI is installed", () => {
@@ -34,10 +34,10 @@ describe("buildPfpdfCliArgs", () => {
 		expect(buildPfpdfCliArgs({ ...req, showProgress: false })).not.toContain("--log-level");
 	});
 
-	it("directs users to discovery when no browser is set and rechecks a saved path on each build", async () => {
+	it("directs users to discovery when no browser is set and rechecks a saved path on each build", () => {
 		const req = { inputPath: "note.md", outputPath: "note.pdf" };
 		expect(() => buildPfpdfCliArgs(req)).toThrow(/Settings → pfpdfdian → Chromium executable path.*Find installed browsers…/);
-		await expect(validatePdfBuildSettings("missing-pfpdf", "", "")).rejects.toThrow(/Find installed browsers…/);
+		expect(() => validatePdfBrowserSettings("pfpdf", "", "")).toThrow(/Find installed browsers…/);
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pfpdf-selected-browser-"));
 		const browserPath = path.join(dir, "browser.exe");
 		try {

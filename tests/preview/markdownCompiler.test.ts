@@ -1,13 +1,15 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { collectDocument } from "../../src/core/collector";
 import { compileDocumentToPreview } from "../../src/preview/markdownCompiler";
+import { installedPreset, templateSource } from "./templateFixture";
 
 describe("compileDocumentToPreview", () => {
 	it("keeps the same preview shell when implicit presets are written explicitly", async () => {
 		const path = "sample.md";
 		const compile = (properties: string) => {
 			const content = "---\ntitle: Report\n" + properties + "---\n# Intro";
-			return compileDocumentToPreview(collectDocument([{ path, content }], path, "file"));
+			return compileDocumentToPreview(collectDocument([{ path, content }], path, "file"), { templateSource });
 		};
 		const implicit = await compile("");
 		const explicit = await compile("template: default\npage_size: A4\ndir: auto\n");
@@ -17,7 +19,7 @@ describe("compileDocumentToPreview", () => {
 	it("recognizes pfpdf page breaks and preserves ordinary thematic rules", async () => {
 		const path = "sample.md";
 		const doc = collectDocument([{ path, content: "Before\n\n____\n\nAfter\n\n***\n\n_ _ _" }], path, "file");
-		const { blocks } = await compileDocumentToPreview(doc);
+		const { blocks } = await compileDocumentToPreview(doc, { templateSource });
 		expect(blocks.filter(block => block.html.includes("data-pfpdf-page-break"))).toHaveLength(1);
 		expect(blocks.filter(block => block.html.includes("<hr"))).toHaveLength(2);
 	});
@@ -54,7 +56,7 @@ describe("compileDocumentToPreview", () => {
 			"docs/report.md",
 			"file",
 		);
-		const compiled = await compileDocumentToPreview(collected, {});
+		const compiled = await compileDocumentToPreview(collected, { templateSource });
 
 		expect(compiled.blocks.length).toBeGreaterThanOrEqual(7);
 		expect(compiled.hasScripts).toBe(true);
@@ -106,7 +108,7 @@ describe("compileDocumentToPreview", () => {
 			"book/02_ch2.md",
 			"folder",
 		);
-		const compiled = await compileDocumentToPreview(collected, {});
+		const compiled = await compileDocumentToPreview(collected, { templateSource });
 
 		const embedBlock = compiled.blocks.find((b) =>
 			b.html.includes("![[obsidian-embed.png]]"),
@@ -121,7 +123,7 @@ describe("compileDocumentToPreview", () => {
 		expect(ch2Heading!.startLine).toBe(1);
 	});
 
-	it("generates cover (with <br> in title), TOC, and confidential badge, and omits cover for compact template", async () => {
+	it("hydrates the installed pfn cover and compact header with metadata, TOC and confidentiality", async () => {
 		const baseDoc = (template: string) =>
 			collectDocument(
 				[
@@ -151,22 +153,22 @@ describe("compileDocumentToPreview", () => {
 				"file",
 			);
 
-		const pfnCompiled = await compileDocumentToPreview(baseDoc("pfn"), {});
-		expect(pfnCompiled.headerHtml).toContain('class="pfpdf-cover"');
+		const pfnCompiled = await compileDocumentToPreview(baseDoc("pfn"), { templateSource: await installedPreset("pfn") });
+		expect(pfnCompiled.headerHtml).toContain('class="pfn-cover-center"');
 		expect(pfnCompiled.headerHtml).toContain("System Design<br>Specification");
 		expect(pfnCompiled.headerHtml).toContain("Jane Doe");
 		expect(pfnCompiled.headerHtml).toContain("2026-04-01");
 		expect(pfnCompiled.headerHtml).toContain("Engineering Memo");
 		expect(pfnCompiled.headerHtml).toContain('src="./logo.png"');
-		expect(pfnCompiled.headerHtml).toContain('class="pfpdf-confidential-badge"');
+		expect(pfnCompiled.headerHtml).toContain('class="pfn-confidential">Confidential</p>');
 		expect(pfnCompiled.headerHtml).toContain('class="pfpdf-toc"');
 		expect(pfnCompiled.headerHtml).toContain("Architecture");
 		expect(pfnCompiled.headerHtml).toContain("Components");
 		expect(pfnCompiled.pageSize).toBe("JIS-B5");
 
-		const compactCompiled = await compileDocumentToPreview(baseDoc("compact"), {});
-		expect(compactCompiled.headerHtml).not.toContain('class="pfpdf-cover"');
-		expect(compactCompiled.headerHtml).toContain('class="pfpdf-confidential-badge"');
+		const compactCompiled = await compileDocumentToPreview(baseDoc("compact"), { templateSource: await installedPreset("compact") });
+		expect(compactCompiled.headerHtml).toContain('class="compact-header"');
+		expect(compactCompiled.headerHtml).toContain('class="compact-header-confidential">Confidential</p>');
 		expect(compactCompiled.headerHtml).toContain('class="pfpdf-toc"');
 	});
 
@@ -197,33 +199,34 @@ describe("compileDocumentToPreview", () => {
 				"file",
 			);
 
-		const base = await compileDocumentToPreview(makeDoc({}), {});
+		const base = await compileDocumentToPreview(makeDoc({}), { templateSource });
 		const paraEdited = await compileDocumentToPreview(
 			makeDoc({ para: "Updated plain paragraph text." }),
-			{},
+			{ templateSource },
 		);
 		expect(paraEdited.shellHash).toBe(base.shellHash);
 
 		const paraInserted = await compileDocumentToPreview(
 			makeDoc({ para: "First paragraph.\n\nAnother paragraph." }),
+			{ templateSource },
 		);
 		expect(paraInserted.shellHash).toBe(base.shellHash);
 
 		const scriptEdited = await compileDocumentToPreview(
 			makeDoc({ script: "console.log(2);" }),
-			{},
+			{ templateSource },
 		);
 		expect(scriptEdited.shellHash).not.toBe(base.shellHash);
 
 		const titleEdited = await compileDocumentToPreview(
 			makeDoc({ title: "New Title" }),
-			{},
+			{ templateSource },
 		);
 		expect(titleEdited.shellHash).not.toBe(base.shellHash);
 
 		const templateEdited = await compileDocumentToPreview(
 			makeDoc({ template: "academic" }),
-			{},
+			{ templateSource },
 		);
 		expect(templateEdited.shellHash).not.toBe(base.shellHash);
 	});

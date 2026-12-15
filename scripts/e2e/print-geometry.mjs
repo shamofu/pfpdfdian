@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, readdir, rmdir, unlink, writeFile } from "nod
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { pfpdfCommand } from "./pfpdf-fixture.mjs";
 import { installedBrowserPath } from "./policy-checks.mjs";
 
 const execute = promisify(execFile);
@@ -449,6 +450,11 @@ async function checkCustomCover(page, resultsDir) {
 }
 
 export async function verifyPrintGeometry(page, referenceDir, resultsDir, runtime) {
+	await page.evaluate(command => {
+		const plugin = globalThis.app.plugins.plugins.pfpdfdian;
+		plugin.settings.pfpdfCommand = command;
+		plugin.notifySettingsChanged();
+	}, pfpdfCommand());
 	const reference = JSON.parse(await readFile(join(referenceDir, "reference.json"), "utf8"));
 	const report = { hostVersion:reference.version, runtime, templates:[], mismatches:[] };
 	const save = () => writeFile(join(resultsDir, "print-geometry.json"), JSON.stringify(report, null, 2));

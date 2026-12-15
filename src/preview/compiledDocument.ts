@@ -11,7 +11,6 @@ export interface CompiledBlock {
 }
 
 export interface CompiledDocument {
-	templateShell?: boolean;
 	slides?: boolean;
 	shellHash: string;
 	headerHtml: string;

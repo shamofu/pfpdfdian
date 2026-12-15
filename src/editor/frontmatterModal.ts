@@ -16,6 +16,7 @@ import {
 
 export interface PfpdfFrontMatterModalOptions {
 	onSaved?: () => void;
+	canSave?: () => Promise<boolean>;
 }
 
 interface FrontMatterDraft {
@@ -355,6 +356,7 @@ export class PfpdfFrontMatterModal extends Modal {
 
 	private async saveFrontMatter(): Promise<void> {
 		try {
+			if (this.options?.canSave && !await this.options.canSave()) return;
 			await this.app.fileManager.processFrontMatter(
 				this.file,
 				(frontmatter: Record<string, unknown>) => {

@@ -15,8 +15,7 @@ import {
 import { fnv1aHash } from "../core/hash";
 import { scanHtmlDocument } from "../editor/htmlDocumentScanner";
 import { parseCommandString, readPfpdfOptions, tokenizeCommandLine } from "../pdf/cliOptions";
-import { resolveWindowsExecutable } from "../pdf/pfpdfCommand";
-import { readPfpdfInstallation } from "../pdf/pfpdfInstallation";
+import { watchFiles } from "../core/watchFiles";
 import { DEFAULT_MAX_BINARY_BYTES, escapeHtmlAttr, getMimeType, parseTagAttributes } from "./assetInliner";
 
 export interface PreviewTemplateSource {
@@ -30,7 +29,6 @@ export type PreviewTemplateResolution =
 	| { source?: never; reason: string };
 
 export interface TemplateSelection {
-	command: string;
 	cwd: string;
 	vaultRoot?: string;
 	template: string;
@@ -69,7 +67,7 @@ export function selectPreviewTemplate(command: string, cwd: string, fm: ParsedFr
 	for (const option of readPfpdfOptions(args)) {
 		const { name } = option;
 		if (option.kind === "flag") {
-			if (flags.has(name) && name.startsWith("--")) valid = false;
+			if (/^--template(?:-preset)?=/.test(name) || (flags.has(name) && name.startsWith("--"))) valid = false;
 			flags.add(name);
 		} else if (option.kind === "missing-value" || (values.has(name) && name !== "--font-dir")) {
 			valid = false;
@@ -88,7 +86,7 @@ export function selectPreviewTemplate(command: string, cwd: string, fm: ParsedFr
 		: !valid ? t("The pfpdf template or build arguments are invalid or conflict with one another.", "pfpdf のテンプレートやビルド引数に誤り、または競合があります。") : undefined;
 	const template = values.get("--template-preset") ?? values.get("--template") ?? fm.fields.template ?? DEFAULT_PFPDF_TEMPLATE;
 	return {
-		command, cwd, vaultRoot, template: invalidReason ? "" : template, invalidReason, slides,
+		cwd, vaultRoot, template: invalidReason ? "" : template, invalidReason, slides,
 		cover: flags.has("--cover") || (!flags.has("--no-cover") && fm.data.cover !== false),
 		toc: flags.has("--toc") || (!flags.has("--no-toc") && fm.fields.toc !== false),
 		title: values.get("--title"),
@@ -98,28 +96,6 @@ export function selectPreviewTemplate(command: string, cwd: string, fm: ParsedFr
 }
 
 const io = fs.promises;
-
-/** Follow the selected npm/pnpm launcher, including Windows shims. Never execute a wrapper to preview a note. */
-async function findTemplateRoot(command: string, cwd: string, files: Set<string>): Promise<string | undefined> {
-	if (!command) return;
-	const parsed = parseCommandString(command);
-	let executable: string | undefined;
-	if (/^node(?:\.exe)?$/i.test(path.basename(parsed.command))) {
-		const script = parsed.baseArgs[0];
-		if (script) executable = path.resolve(cwd, script);
-	} else if (/^pfpdf(?:\.cmd|\.bat|\.ps1|\.exe)?$/i.test(path.basename(parsed.command))) {
-		if (process.platform === "win32") {
-			executable = resolveWindowsExecutable(parsed.command, cwd, process.env).executable;
-		} else if (parsed.command.includes("/")) {
-			executable = path.resolve(cwd, parsed.command);
-		} else {
-			executable = (process.env.PATH ?? "").split(path.delimiter)
-				.map(dir => path.join(dir, parsed.command)).find(file => fs.existsSync(file));
-		}
-	}
-	const installation = executable && await readPfpdfInstallation(executable, files);
-	return installation ? path.join(installation.directory, "resources", "templates") : undefined;
-}
 
 function localReference(value: string): boolean {
 	return !!value && !/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(value);
@@ -147,12 +123,21 @@ function referencePath(directory: string, url: string): string | undefined {
 	return undefined;
 }
 
+async function readTemplateText(file: string): Promise<string> {
+	const bytes = await io.readFile(file);
+	try {
+		return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+	} catch {
+		throw new Error(t("Save {file} as UTF-8.", "「{file}」を UTF-8 で保存してください。", { file }));
+	}
+}
+
 /** Expand imports in place with their media conditions and resolve assets relative to their own stylesheet. */
 async function readStylesheet(file: string, roots: string[], files: Set<string>, ancestors: string[] = []): Promise<string> {
 	const canonical = await templateFile(file, roots, files);
 	if (!canonical) throw new Error(t("Template stylesheet missing or outside the allowed directories: {file}", "スタイルシート「{file}」が見つからないか、許可されたフォルダーの外にあります。", { file }));
 	if (ancestors.includes(canonical)) throw new Error(t("Circular template stylesheet import: {file}", "スタイルシート「{file}」の読み込み指定が循環しています。", { file }));
-	return expandTemplateCss(await io.readFile(canonical, "utf8"), canonical, roots, files, ancestors);
+	return expandTemplateCss(await readTemplateText(canonical), canonical, roots, files, ancestors);
 }
 
 async function templateAsset(url: string, directory: string, roots: string[], files: Set<string>): Promise<string> {
@@ -238,7 +223,7 @@ async function inlineTemplateImage(attributes: string, directory: string, roots:
 }
 
 async function readTemplateMarkup(file: string, roots: string[], files: Set<string>) {
-	const html = await io.readFile(file, "utf8");
+	const html = await readTemplateText(file);
 	const scan = scanHtmlDocument(html);
 	const head = scan.tagPairs.find(pair => pair.lowerTagName === "head");
 	const body = scan.tags.find(tag => tag.lowerTagName === "body" && tag.kind === "open");
@@ -289,25 +274,24 @@ async function readTemplateMarkup(file: string, roots: string[], files: Set<stri
 	return { html: parts.join(""), css: styles.join("\n") };
 }
 
-export async function readPreviewTemplate(selection: TemplateSelection, files = new Set<string>()): Promise<PreviewTemplateResolution> {
+export async function readPreviewTemplate(selection: TemplateSelection, directory: string, files = new Set<string>()): Promise<PreviewTemplateResolution> {
 	try {
-		const { command, cwd, template, slides } = selection;
+		const { cwd, template, slides } = selection;
 		if (!template) return { reason: selection.invalidReason ?? t("No template was selected.", "テンプレートが選択されていません。") };
 		if (/^git::/i.test(template)) return { reason: t("Git templates are fetched during PDF builds. Choose a local copy to use this template in Live Preview.", "Git テンプレートは PDF を作成するときに取得します。ライブプレビューで使うにはローカルのコピーを選んでください。") };
 		if (/^(?:https?:|ssh:|git:|git@)/i.test(template)) return { reason: t("pfPDF Git template sources start with git::. Choose a local directory for Live Preview.", "pfpdf の Git テンプレートの取得元は git:: で始まります。ライブプレビューではローカルのフォルダーを選んでください。") };
 		const bundled = isValidTemplateValue(template);
-		const root = bundled || slides ? await findTemplateRoot(command, cwd, files) : undefined;
-		if ((bundled || slides) && !root) return { reason: t("Live Preview could not locate the installed pfpdf templates. Check the pfpdf command in settings.", "インストール済みの pfpdf テンプレートが見つかりません。設定で pfpdf コマンドを確認してください。") };
-		const requested = bundled ? path.join(root!, template) : path.resolve(cwd, template);
+		const root = path.join(directory, "resources", "templates");
+		const requested = bundled ? path.join(root, template) : path.resolve(cwd, template);
 		files.add(requested);
 		const dir = await io.realpath(requested).catch(() => undefined);
 		if (!dir || !(await io.stat(dir)).isDirectory()) return { reason: t("Template directory missing or unreadable: {path}", "テンプレートフォルダー「{path}」が見つからないか、読み取れません。", { path: requested }) };
-		const roots = [bundled ? await io.realpath(root!) : dir];
+		const roots = [bundled ? await io.realpath(root) : dir];
 		if (!bundled && selection.vaultRoot) {
 			const vault = await io.realpath(selection.vaultRoot);
 			if (inside(vault, dir)) roots.push(vault);
 		}
-		if (slides && !bundled) roots.push(await io.realpath(root!));
+		if (slides && !bundled) roots.push(await io.realpath(root));
 		const slideHtml = path.join(dir, "slides-template.html");
 		if (slides) files.add(slideHtml);
 		const prefix = slides && fs.existsSync(slideHtml) ? "slides-" : "";
@@ -323,7 +307,7 @@ export async function readPreviewTemplate(selection: TemplateSelection, files = 
 		const style = path.join(dir, prefix + "style.css");
 		const paged = path.join(dir, prefix + "vivliostyle.css");
 		files.add(paged);
-		const sheets = [...(slides ? [path.join(root!, "slides.css")] : []), style];
+		const sheets = [...(slides ? [path.join(root, "slides.css")] : []), style];
 		if (!prefix || fs.existsSync(paged)) sheets.push(paged);
 		const css = [...await Promise.all(sheets.map(file => readStylesheet(file, roots, files))), head.css].join("\n");
 		return { source: { html: head.html, css, key: fnv1aHash(head.html + "\0" + css) } };
@@ -337,46 +321,22 @@ export class PreviewTemplateCache {
 	private key = "";
 	private pending?: Promise<PreviewTemplateResolution>;
 	private retry = false;
-	private watchers: fs.FSWatcher[] = [];
+	private watch?: ReturnType<typeof watchFiles>;
 	constructor(private readonly changed: () => void) {}
 
-	resolve(selection: TemplateSelection): Promise<PreviewTemplateResolution> {
-		const key = JSON.stringify([selection.command, selection.cwd, selection.vaultRoot, selection.template, selection.slides, selection.invalidReason]);
+	resolve(selection: TemplateSelection, directory: string): Promise<PreviewTemplateResolution> {
+		const key = JSON.stringify([directory, selection.cwd, selection.vaultRoot, selection.template, selection.slides, selection.invalidReason]);
 		if (key === this.key && this.pending && !this.retry) return this.pending;
 		this.clear();
 		this.key = key;
 		const files = new Set<string>();
-		const request = readPreviewTemplate(selection, files).then(result => {
+		const request = readPreviewTemplate(selection, directory, files).then(result => {
 			if (this.pending !== request) return result;
-			this.retry = !result.source;
-			const directories = new Map<string, Set<string>>();
-			const matchName = (name: string) => process.platform === "win32" ? name.toLowerCase() : name;
-			for (const file of files) {
-				let child = file;
-				let dir = path.dirname(child);
-				// A new subdirectory can supply a previously missing import or image.
-				while (dir !== child && !fs.existsSync(dir)) {
-					child = dir;
-					dir = path.dirname(dir);
-				}
-				const children = directories.get(dir) ?? new Set<string>();
-				children.add(matchName(path.basename(child)));
-				directories.set(dir, children);
-			}
-			for (const [dir, children] of directories) {
-				try {
-					const watcher = fs.watch(dir, { persistent: false }, (_event, name) => {
-						if (this.pending !== request || (name && !children.has(matchName(name)))) return;
-						this.clear();
-						this.changed();
-					});
-					watcher.on("error", () => {
-						if (this.pending === request) this.clear();
-						watcher.close();
-					});
-					this.watchers.push(watcher);
-				} catch { this.retry = true; }
-			}
+			this.watch = watchFiles(files, () => {
+				this.clear();
+				this.changed();
+			});
+			this.retry = !result.source || !this.watch.complete;
 			return result;
 		});
 		this.pending = request;
@@ -384,8 +344,8 @@ export class PreviewTemplateCache {
 	}
 
 	clear(): void {
-		for (const watcher of this.watchers) watcher.close();
-		this.watchers = [];
+		this.watch?.close();
+		this.watch = undefined;
 		this.key = "";
 		this.pending = undefined;
 		this.retry = false;

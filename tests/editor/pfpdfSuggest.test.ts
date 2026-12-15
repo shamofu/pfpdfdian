@@ -41,6 +41,24 @@ function makeFile(filePath: string): TFile {
 }
 
 describe("PfpdfEditorSuggest — preview-bound gating", () => {
+	it("drops citation results when the preview becomes unavailable during lookup", async () => {
+		let bound = true;
+		const suggest = new PfpdfEditorSuggest({} as App, {
+			isPreviewBound: () => bound,
+			getCitationEntries: async () => {
+				bound = false;
+				return [{ key: "citation", type: "book", fields: { title: "Example" }, line: 1 }];
+			},
+		});
+		const editor = createMockEditor("\\cite{");
+		const position = { line: 0, ch: 6 };
+		const items = await suggest.getSuggestions({
+			editor, file: makeFile("Sample.md"), start: position, end: position, query: "",
+		});
+		expect(bound).toBe(false);
+		expect(items).toEqual([]);
+	});
+
 	it("accepts the highlighted suggestion on plain Tab only when a choice is available", () => {
 		const suggest = new PfpdfEditorSuggest({} as App, {
 			getCitationEntries: async () => [],

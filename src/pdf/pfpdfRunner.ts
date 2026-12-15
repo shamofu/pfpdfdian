@@ -6,9 +6,10 @@ import { classifyPfpdfExit, failedPfpdfResult, type PfpdfBuildResult } from "./p
 import { t } from "../i18n";
 import type { BuildScope } from "../core/types";
 import { type PfpdfBuildRequest, resolveBrowserOptions, buildPfpdfCliArgs } from "./pfpdfArgs";
+import { readPfpdfOptions } from "./cliOptions";
 import {
 	type LocalCommand,
-	resolveLocalCommand,
+	resolveInstalledPfpdf,
 	mergeProcessEnv,
 	validateNoControlChars,
 } from "./pfpdfCommand";
@@ -36,12 +37,14 @@ function resolveDefaultCwd(inputPath: string, scope?: BuildScope): string {
 export class PfpdfRunner {
 	private activeProcess: ChildProcess | null = null;
 	private cancelRequested = false;
+	private launchGeneration = 0;
 
 	public isRunning(): boolean {
 		return this.activeProcess !== null;
 	}
 
 	public cancel(): boolean {
+		this.launchGeneration++;
 		const proc = this.activeProcess;
 		if (!proc) {
 			return false;
@@ -55,11 +58,12 @@ export class PfpdfRunner {
 		req: PfpdfBuildRequest,
 		callbacks?: PfpdfRunCallbacks,
 	): Promise<PfpdfBuildResult> {
+		const generation = this.launchGeneration;
 		const commandStr = req.command?.trim() || "pfpdf";
 		let cliArgs: string[];
 		let parsed: LocalCommand;
 		try {
-			parsed = await resolveLocalCommand(commandStr, mergeProcessEnv(process.env, req.env));
+			parsed = (await resolveInstalledPfpdf(commandStr, mergeProcessEnv(process.env, req.env))).command;
 			cliArgs = buildPfpdfCliArgs(req, parsed.options);
 			validateNoControlChars(commandStr, cliArgs);
 		} catch (err) {
@@ -87,7 +91,7 @@ export class PfpdfRunner {
 			});
 		}
 
-		const result = await this.run(parsed, cliArgs, cwd, callbacks, req.timeoutMs);
+		const result = await this.run(generation, parsed, cliArgs, cwd, callbacks, req.timeoutMs);
 		return {
 			...result,
 			outputPath: req.outputPath,
@@ -100,11 +104,15 @@ export class PfpdfRunner {
 		callbacks?: PfpdfRunCallbacks,
 		config: Pick<PfpdfBuildRequest, "browserPath" | "extraArgs"> = {},
 	): Promise<PfpdfBuildResult> {
+		const generation = this.launchGeneration;
 		try {
-			const parsed = await resolveLocalCommand(commandStr);
+			const { command: parsed } = await resolveInstalledPfpdf(commandStr);
 			const { browser, baseOptions } = resolveBrowserOptions(config, parsed.options, false);
 			const args = browser ? ["--doctor", "--browser-path", browser] : ["--doctor"];
-			return this.run(parsed, [...args, ...baseOptions], cwd, callbacks);
+			for (const option of readPfpdfOptions(baseOptions)) {
+				if (option.kind === "flag" && option.name === "--host-fonts") args.push(option.name);
+			}
+			return this.run(generation, parsed, args, cwd, callbacks);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			return failedPfpdfResult({ command: commandStr, args: [], classification: message });
@@ -112,12 +120,19 @@ export class PfpdfRunner {
 	}
 
 	private async run(
+		generation: number,
 		parsed: LocalCommand,
 		args: string[],
 		cwd: string,
 		callbacks?: PfpdfRunCallbacks,
 		timeoutMs?: number,
 	): Promise<PfpdfBuildResult> {
+		if (generation !== this.launchGeneration) {
+			return failedPfpdfResult({
+				command: parsed.command, args, cancelled: true,
+				classification: t("Cancelled", "キャンセル"),
+			});
+		}
 		if (this.activeProcess !== null) {
 			return failedPfpdfResult({
 				command: parsed.command, args,

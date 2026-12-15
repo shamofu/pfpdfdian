@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { parseBibtex } from "../../src/core/bibtex";
 import { collectDocument } from "../../src/core/collector";
 import { compileDocumentToPreview } from "../../src/preview/markdownCompiler";
+import { templateSource } from "./templateFixture";
 
 describe("compileDocumentToPreview", () => {
 	it("resolves \\cite{k1, k2} into numbered links and appends References HTML in footerHtml", async () => {
@@ -30,7 +32,7 @@ describe("compileDocumentToPreview", () => {
 			"paper.md",
 			"file",
 		);
-		const compiled = await compileDocumentToPreview(collected, { bibEntries: bib });
+		const compiled = await compileDocumentToPreview(collected, { templateSource, bibEntries: bib });
 
 		expect(compiled.blocks[0].html).toContain('href="#pfpdf-ref-smith2024">1</a>');
 		expect(compiled.blocks[0].html).toContain('href="#pfpdf-ref-tanaka2025">2</a>');

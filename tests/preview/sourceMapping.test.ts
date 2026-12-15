@@ -5,11 +5,12 @@ import { inlinePreviewAssets, type InlinedPreviewDocument } from "../../src/prev
 import { computePreviewUpdatePlan } from "../../src/preview/blockDiff";
 import { buildPreviewSrcdoc } from "../../src/preview/iframeBridge";
 import { compileDocumentToPreview } from "../../src/preview/markdownCompiler";
+import { templateSource } from "./templateFixture";
 
 async function chapter(path: string, prefix: string) {
 	const content = prefix + '<div>\n<input id="draft">\n</div>';
 	const doc = collectDocument([{ path, content }], path, "folder");
-	return inlinePreviewAssets(await compileDocumentToPreview(doc), {
+	return inlinePreviewAssets(await compileDocumentToPreview(doc, { templateSource }), {
 		baseDir: doc.baseDir,
 		reader: { readText: async () => null, readBinary: async () => null },
 		allowExternalResources: false,

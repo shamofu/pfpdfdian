@@ -1,117 +1,12 @@
 import { createHtmlElement } from "../core/dom";
+import { t } from "../i18n";
 import type { CollectedDocument } from "../core/collector";
 import { DEFAULT_PFPDF_DIRECTION } from "../core/frontmatterPresets";
 import type { HeadingItem } from "./markdownBlocks";
-import { escapeHtml, escapeHtmlAttr } from "./markdownHtml";
 import type { PreviewTemplateSource } from "./templateSource";
 import { inlineStylesFromHead } from "./templateStyles";
 
 export const TITLE_LINE_BREAK = /<br\s*\/?>/gi;
-
-/**
- * Escapes HTML in `title` while allowing `<br>`, `<br/>`, and `<br />`.
- */
-function formatTitleHtml(title: string): string {
-	return title
-		.split(TITLE_LINE_BREAK)
-		.map((segment) => escapeHtml(segment))
-		.join("<br>");
-}
-
-export function buildHeaderHtml(
-	doc: CollectedDocument,
-	resolvedTemplate: string,
-	headings: HeadingItem[],
-): string {
-	const fields = doc.frontMatter.fields;
-	const parts: string[] = [];
-
-	if (fields.confidential === true) {
-		parts.push('<div class="pfpdf-confidential-badge">CONFIDENTIAL</div>');
-	}
-
-	const hasCoverMeta = Boolean(
-		fields.title ||
-			fields.author ||
-			fields.date ||
-			fields.series ||
-			(typeof fields.logo === "string" && fields.logo.trim().length > 0),
-	);
-
-	if (hasCoverMeta) {
-		if (resolvedTemplate === "compact") {
-			const metaParts: string[] = [];
-			if (fields.author) {
-				metaParts.push(`<span>${escapeHtml(fields.author)}</span>`);
-			}
-			if (fields.date) {
-				metaParts.push(`<span>${escapeHtml(fields.date)}</span>`);
-			}
-			const titlePart = fields.title
-				? `<h1 class="pfpdf-compact-title">${formatTitleHtml(fields.title)}</h1>`
-				: "";
-			const metaHtml =
-				metaParts.length > 0
-					? `<div class="pfpdf-compact-meta">${metaParts.join(" · ")}</div>`
-					: "";
-			parts.push(
-				`<div class="pfpdf-compact-header">${titlePart}${metaHtml}</div>`,
-			);
-		} else {
-			const coverParts: string[] = [];
-			if (typeof fields.logo === "string" && fields.logo.trim().length > 0) {
-				coverParts.push(
-					`<img class="pfpdf-cover-logo" src="${escapeHtmlAttr(fields.logo.trim())}" alt="Logo">`,
-				);
-			}
-			if (fields.series) {
-				coverParts.push(
-					`<p class="pfpdf-cover-series">${escapeHtml(fields.series)}</p>`,
-				);
-			}
-			if (fields.title) {
-				coverParts.push(
-					`<h1 class="pfpdf-cover-title">${formatTitleHtml(fields.title)}</h1>`,
-				);
-			}
-			const metaItems: string[] = [];
-			if (fields.author) {
-				metaItems.push(
-					`<span class="pfpdf-cover-author">${escapeHtml(fields.author)}</span>`,
-				);
-			}
-			if (fields.date) {
-				metaItems.push(
-					`<span class="pfpdf-cover-date">${escapeHtml(fields.date)}</span>`,
-				);
-			}
-			if (metaItems.length > 0) {
-				coverParts.push(
-					`<div class="pfpdf-cover-meta">${metaItems.join("")}</div>`,
-				);
-			}
-			parts.push(`<section class="pfpdf-cover">${coverParts.join("\n")}</section>`);
-		}
-	}
-
-	const tocEnabled =
-		fields.toc === true ||
-		(fields.toc === undefined && doc.frontMatter.hasFrontMatter);
-
-	if (tocEnabled && headings.length > 0) {
-		const tocItems = headings
-			.map((h) => {
-				const clampedLevel = Math.max(1, Math.min(4, h.level));
-				return `<li class="pfpdf-toc-item pfpdf-toc-level-${clampedLevel}"><a href="#${escapeHtmlAttr(h.id)}">${escapeHtml(h.text)}</a></li>`;
-			})
-			.join("\n");
-		parts.push(
-			`<nav class="pfpdf-toc" aria-label="Table of Contents"><h2 class="pfpdf-toc-title">Table of Contents</h2><ul class="pfpdf-toc-list">${tocItems}</ul></nav>`,
-		);
-	}
-
-	return parts.join("\n");
-}
 
 function setTextLines(element: Element, lines: string[]): void {
 	const markup = element.ownerDocument;
@@ -142,6 +37,28 @@ function createTemplateToc(markup: Document, headings: HeadingItem[], title: str
 	return nav;
 }
 
+const slotNames = new Set(["content", "cover", "title", "subtitle", "author", "series", "date", "confidential", "toc", "logo"]);
+
+function templateSlots(markup: Document) {
+	const slots = new Map<string, HTMLElement>();
+	for (const element of markup.querySelectorAll<HTMLElement>("[data-pfpdf-slot]")) {
+		const name = element.getAttribute("data-pfpdf-slot") ?? "";
+		if (!slotNames.has(name)) throw new Error(t("Unknown template slot “{name}”.", "テンプレートに未対応のスロット「{name}」があります。", { name }));
+		if (slots.has(name)) throw new Error(t('Duplicate data-pfpdf-slot="{name}".', 'テンプレートの data-pfpdf-slot="{name}" が重複しています。', { name }));
+		slots.set(name, element);
+	}
+	const logo = slots.get("logo");
+	if (logo && logo.localName !== "img") throw new Error(t("The logo slot must be an <img> element.", "logo スロットには <img> 要素を指定してください。"));
+	const cover = slots.get("cover");
+	if (cover && (cover === markup.body || !markup.body.contains(cover))) {
+		throw new Error(t("Place the cover slot inside the body.", "cover スロットを body の内側に配置してください。"));
+	}
+	if (cover?.contains(slots.get("toc") ?? null)) {
+		throw new Error(t("The cover slot cannot contain the toc slot.", "cover スロットの外に toc スロットを配置してください。"));
+	}
+	return slots;
+}
+
 /** Hydrate the same template slots pfpdf uses, leaving a hole for patched blocks. */
 export function prepareTemplateShell(
 	source: PreviewTemplateSource,
@@ -152,20 +69,21 @@ export function prepareTemplateShell(
 ): { html: string; inlineCss: string } | undefined {
 	if (!source.html || typeof DOMParser === "undefined") return;
 	const markup = new DOMParser().parseFromString(source.html, "text/html");
-	const content = markup.querySelector<HTMLElement>('[data-pfpdf-slot="content"]');
-	if (!content || !markup.body.contains(content)) return;
+	const slots = templateSlots(markup);
+	const content = slots.get("content");
+	if (!content || !markup.body.contains(content) || content.parentElement?.closest("[data-pfpdf-slot]") ||
+		content.closest("template, textarea, select, title, script, style, iframe, noscript, xmp, noembed, noframes, plaintext")) return;
 	const fields = doc.frontMatter.fields;
 	const hasCover = options.cover ?? doc.frontMatter.data.cover !== false;
-	const slots = (name: string) => markup.querySelector<HTMLElement>(`[data-pfpdf-slot="${name}"]`);
 	const body = markup.body;
 	const slides = doc.frontMatter.data.slides === true;
 	if (slides) {
 		body.setAttribute("data-pfpdf-slides", "");
-		slots("cover")?.setAttribute("data-pfpdf-slide", "title");
+		slots.get("cover")?.setAttribute("data-pfpdf-slide", "title");
 	}
 	if (fields.confidential) body.setAttribute("data-pfpdf-confidential", "");
 	body.classList.add(hasCover ? "pfpdf-has-cover" : "pfpdf-no-cover");
-	if (!hasCover) slots("cover")?.remove();
+	if (!hasCover) slots.get("cover")?.remove();
 	const epoch = typeof process !== "undefined" ? process.env?.SOURCE_DATE_EPOCH : undefined;
 	const utc = epoch !== undefined && /^\d+$/.test(epoch) && Number.isFinite(new Date(Number(epoch) * 1000).getTime());
 	const now = utc ? new Date(Number(epoch) * 1000) : new Date();
@@ -180,12 +98,12 @@ export function prepareTemplateShell(
 		confidential: fields.confidential ? "Confidential" : undefined,
 	};
 	for (const [name, value] of Object.entries(metadata)) {
-		const el = slots(name);
+		const el = slots.get(name);
 		if (!el) continue;
 		if (value) setTextLines(el, value.split(TITLE_LINE_BREAK));
 		else el.remove();
 	}
-	const author = slots("author");
+	const author = slots.get("author");
 	if (author) {
 		const raw = doc.frontMatter.data.author;
 		const names = (Array.isArray(raw) ? raw : [raw]).filter((n): n is string => typeof n === "string" && !!n.trim());
@@ -201,17 +119,18 @@ export function prepareTemplateShell(
 			}
 		} else author.remove();
 	}
-	const logo = slots("logo");
+	const logo = slots.get("logo");
 	if (logo) {
 		if (typeof fields.logo === "string" && fields.logo) logo.setAttribute("src", fields.logo);
 		else if (fields.logo === false || !logo.getAttribute("src")) logo.remove();
 	}
-	const toc = slots("toc");
+	const toc = slots.get("toc");
 	if ((options.toc ?? fields.toc ?? true) && headings.length) {
 		const nav = createTemplateToc(markup, headings, japanese ? "目次" : "Table of Contents");
 		if (toc) toc.replaceChildren(nav);
 		else content.before(nav);
 	} else toc?.remove();
+	if (!body.contains(content)) return;
 	content.replaceChildren(markup.createComment("pfpdfdian-live-content"));
 	const shell = createHtmlElement(markup, "div");
 	const surface = createHtmlElement(markup, "div");

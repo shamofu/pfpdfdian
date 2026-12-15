@@ -1,15 +1,22 @@
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
+import { installStubPfpdf } from "../../scripts/e2e/pfpdf-fixture.mjs";
 import { buildMinimalPdfBuffer } from "../../scripts/e2e/stub-pfpdf.mjs";
+import { resolveInstalledPfpdf } from "../../src/pdf/pfpdfCommand";
 
 const execFileAsync = promisify(execFile);
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const stubPath = join(root, "scripts", "e2e", "stub-pfpdf.mjs");
+
+async function installedStub(workDir) {
+	const { command, directory } = await resolveInstalledPfpdf(await installStubPfpdf(join(workDir, "test pfpdf")));
+	return {
+		directory,
+		run: (...args) => execFileAsync(command.command, [...command.baseArgs, ...args]),
+	};
+}
 
 describe("E2E stub pfpdf CLI", () => {
 	const tempDirs = [];
@@ -45,27 +52,20 @@ describe("E2E stub pfpdf CLI", () => {
 		});
 	});
 
-	it("supports --doctor and --input/--output PDF generation via CLI", async () => {
+	it("resolves the installed fixture and supports --doctor and --input/--output", async () => {
 		const workDir = await mkdtemp(join(tmpdir(), "pfpdfdian-stub-cli-"));
 		tempDirs.push(workDir);
-
-		const doctorRes = await execFileAsync(process.execPath, [
-			stubPath,
-			"--doctor",
-		]);
+		const { run, directory } = await installedStub(workDir);
+		const template = join(directory, "resources/templates/default/template.html");
+		expect(await readFile(template, "utf8")).toContain('data-pfpdf-slot="content"');
+		const doctorRes = await run("--doctor");
 		expect(doctorRes.stdout).toContain("pfpdf stub doctor ok");
 
 		const inputMd = join(workDir, "Sample.md");
 		const outputPdf = join(workDir, "nested", "Sample.pdf");
 		await writeFile(inputMd, "# Hello\n", "utf8");
 
-		const buildRes = await execFileAsync(process.execPath, [
-			stubPath,
-			"--input",
-			inputMd,
-			"--output",
-			outputPdf,
-		]);
+		const buildRes = await run("--input", inputMd, "--output", outputPdf);
 		expect(buildRes.stdout).toContain(`Stub pfpdf built: ${outputPdf}`);
 
 		const generated = await readFile(outputPdf);
@@ -77,55 +77,30 @@ describe("E2E stub pfpdf CLI", () => {
 		const workDir = await mkdtemp(join(tmpdir(), "pfpdfdian-stub-cli-err-"));
 		tempDirs.push(workDir);
 
-		await expect(
-			execFileAsync(process.execPath, [
-				stubPath,
-				"--input",
-				join(workDir, "missing.md"),
-				"--output",
-				join(workDir, "out.pdf"),
-			]),
-		).rejects.toMatchObject({ code: 1 });
+		const { run } = await installedStub(workDir);
+		await expect(run("--input", join(workDir, "missing.md"), "--output", join(workDir, "out.pdf")))
+			.rejects.toMatchObject({ code: 1 });
 	});
 
 	it("exits with code 2 when raw input has empty front matter or blank pfpdf keys, and accepts {}", async () => {
 		const workDir = await mkdtemp(join(tmpdir(), "pfpdfdian-stub-cli-fm-"));
 		tempDirs.push(workDir);
 
+		const { run } = await installedStub(workDir);
 		const emptyFm = join(workDir, "empty.md");
 		await writeFile(emptyFm, "---\n---\n# Body\n", "utf8");
-		await expect(
-			execFileAsync(process.execPath, [
-				stubPath,
-				"--input",
-				emptyFm,
-				"--output",
-				join(workDir, "empty.pdf"),
-			]),
-		).rejects.toMatchObject({ code: 2 });
+		await expect(run("--input", emptyFm, "--output", join(workDir, "empty.pdf")))
+			.rejects.toMatchObject({ code: 2 });
 
 		const blankKey = join(workDir, "blank.md");
 		await writeFile(blankKey, '---\ntitle: ""\ntemplate: ""\n---\n# Body\n', "utf8");
-		await expect(
-			execFileAsync(process.execPath, [
-				stubPath,
-				"--input",
-				blankKey,
-				"--output",
-				join(workDir, "blank.pdf"),
-			]),
-		).rejects.toMatchObject({ code: 2 });
+		await expect(run("--input", blankKey, "--output", join(workDir, "blank.pdf")))
+			.rejects.toMatchObject({ code: 2 });
 
 		const sanitized = join(workDir, "sanitized.md");
 		const outPdf = join(workDir, "sanitized.pdf");
 		await writeFile(sanitized, "---\n{}\n---\n# Body\n", "utf8");
-		const okRes = await execFileAsync(process.execPath, [
-			stubPath,
-			"--input",
-			sanitized,
-			"--output",
-			outPdf,
-		]);
+		const okRes = await run("--input", sanitized, "--output", outPdf);
 		expect(okRes.stdout).toContain(`Stub pfpdf built: ${outPdf}`);
 	});
 });

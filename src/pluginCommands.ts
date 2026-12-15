@@ -5,7 +5,7 @@ import type { PfpdfSettingsPluginHost } from "./settings";
 import type { PfpdfPreviewPluginHost } from "./view/PfpdfPreviewView";
 
 type CommandHost = Pick<Plugin, "addCommand">
-	& Pick<PfpdfPreviewPluginHost, "settings" | "buildPdfOnDemand" | "openFrontMatterModal" | "setLivePreviewScripts">
+	& Pick<PfpdfPreviewPluginHost, "settings" | "buildPdfOnDemand" | "openFrontMatterModal" | "setLivePreviewScripts" | "requirePfpdf">
 	& Pick<PfpdfSettingsPluginHost, "runDoctorDiagnostics">;
 
 export function registerPluginCommands(plugin: CommandHost, previews: PreviewManager): void {
@@ -79,7 +79,8 @@ export function registerPluginCommands(plugin: CommandHost, previews: PreviewMan
 	plugin.addCommand({
 		id: "rerun-scripts",
 		name: t("Re-run Live Preview Scripts", "ライブプレビューのスクリプトを再実行"),
-		callback: () => {
+		callback: async () => {
+			if (!await plugin.requirePfpdf()) return;
 			const views = previews.getOpenPreviewViews();
 			if (views.length === 0) {
 				new Notice(t("Open pfpdf Live Preview first.", "先に pfpdf のライブプレビューを開いてください。"));
@@ -95,6 +96,7 @@ export function registerPluginCommands(plugin: CommandHost, previews: PreviewMan
 		id: "toggle-scripts",
 		name: t("Toggle Live Preview Script Execution", "ライブプレビューでのスクリプト実行を切り替える"),
 		callback: async () => {
+			if (!await plugin.requirePfpdf()) return;
 			const enabled = !plugin.settings.enableScriptsInLivePreview;
 			const saved = await plugin.setLivePreviewScripts(enabled);
 			if (!saved || plugin.settings.enableScriptsInLivePreview !== enabled) return;

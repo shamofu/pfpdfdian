@@ -38,11 +38,11 @@ export class PfpdfdianSettingTab extends PluginSettingTab {
 		return [
 			{
 				type: "group",
-				heading: t("pfpdf CLI (on-demand PDF build)", "pfpdf CLI（手動での PDF ビルド）"),
+				heading: t("pfpdf CLI (required)", "pfpdf CLI（必須）"),
 				items: [
 					{
 						name: t("pfpdf command", "pfpdf コマンド"),
-					desc: t("Enter pfpdf or the absolute path to your installed CLI. On Windows, use an npm or pnpm pfpdf launcher, a native executable, or node followed by the absolute path to a trusted JavaScript wrapper. Quote paths containing spaces.", "pfpdf、またはインストール済みの CLI の絶対パスを入力します。Windows では npm・pnpm の pfpdf ランチャー、ネイティブ実行ファイル、または node に続けて信頼できる JavaScript ラッパーの絶対パスを指定してください。空白を含むパスは引用符で囲みます。"),
+						desc: t("Install @pfnet-research/pfpdf and enter pfpdf, the full path to its npm or pnpm launcher, or node followed by the absolute path to its declared JavaScript entry point. Quote paths containing spaces. The plugin checks local files without running the CLI. Custom wrappers and standalone executables are unsupported.", "必須の @pfnet-research/pfpdf をインストールし、pfpdf または npm・pnpm のランチャーの絶対パスを入力してください。node に続けて公式の JavaScript 起動ファイルの絶対パスも指定できます。空白を含むパスは引用符で囲んでください。CLI を実行せずにローカルファイルを確認します。独自のラッパーや単体の実行ファイルは利用できません。"),
 						control: { type: "text", key: "pfpdfCommand", placeholder: "pfpdf" },
 					},
 					{
@@ -68,7 +68,7 @@ export class PfpdfdianSettingTab extends PluginSettingTab {
 					},
 					{
 						name: t("Default custom template path", "既定のテンプレート"),
-						desc: t("Choose a preset, local template directory, or Git template. PDF builds fetch Git templates from the selected host.", "プリセット、ローカルのテンプレートフォルダー、Git テンプレートのいずれかを指定します。Git テンプレートは PDF のビルド時に指定先のホストから取得します。"),
+						desc: t("Choose a preset, local template directory, or Git template. Only PDF builds and exports fetch Git templates. Live Preview requires a readable local template.", "プリセット、ローカルのテンプレートフォルダー、Git テンプレートのいずれかを指定します。Git テンプレートは PDF のビルド・エクスポート時のみ取得します。ライブプレビューには読み取り可能なローカルテンプレートが必要です。"),
 						control: { type: "text", key: "customTemplatePath", placeholder: "./templates/custom" },
 					},
 					{
@@ -83,7 +83,7 @@ export class PfpdfdianSettingTab extends PluginSettingTab {
 					},
 					{
 						name: t("Verify pfpdf environment (pfpdf --doctor)", "pfpdf の動作環境を診断（pfpdf --doctor）"),
-						desc: t("Check the CLI and fonts. Diagnostics use the selected browser or search its local cache, then render a temporary sample PDF if a browser is found.", "CLI とフォントを確認します。診断には選択済みのブラウザーを使います。未選択の場合はローカルキャッシュが検索対象です。ブラウザーが見つかると、診断用の PDF を一時フォルダーに作成します。"),
+						desc: t("After verifying the launcher, run pfpdf to check fonts and the selected browser or its local cache. If a browser is available, pfpdf renders a temporary sample PDF. Diagnostics skip your document, template, and logo.", "起動ファイルを確認できた場合に限り、pfpdf でフォントと選択済みのブラウザーを診断します。未選択の場合はローカルキャッシュを検索します。ブラウザーが見つかると、一時フォルダーにサンプル PDF を作成します。編集中の文書や指定したテンプレート、ロゴは診断に使用しません。"),
 						render: (setting) => this.renderDoctor(setting),
 					},
 				],

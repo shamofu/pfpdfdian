@@ -15,6 +15,31 @@ const source = {
 };
 
 describe("Live template shell", () => {
+	it.each([
+		"<main></main>",
+		'<main data-pfpdf-slot="content"></main><aside data-pfpdf-slot="content"></aside>',
+		'<header data-pfpdf-slot="cover"><main data-pfpdf-slot="content"></main></header>',
+		'<nav data-pfpdf-slot="toc"><main data-pfpdf-slot="content"></main></nav>',
+		'<template data-pfpdf-slot="content"></template>',
+		'<textarea data-pfpdf-slot="content"></textarea>',
+		'<select data-pfpdf-slot="content"></select>',
+	])("rejects an unusable content slot in %s", async body => {
+		const file = collectDocument([{ path: "doc.md", content: "# Doc" }], "doc.md", "file");
+		const templateSource = { ...source, html: "<html><head></head><body>" + body + "</body></html>" };
+		await expect(compileDocumentToPreview(file, { templateSource })).rejects.toThrow('data-pfpdf-slot="content"');
+	});
+
+	it.each([
+		['<span data-pfpdf-slot="typo"></span>', /unknown.*typo/i],
+		['<div data-pfpdf-slot="title"></div>', /duplicate.*title/i],
+		['<div data-pfpdf-slot="logo"></div>', /logo.*img/i],
+		['<nav data-pfpdf-slot="toc"></nav>', /cover.*toc/i],
+	])("rejects invalid template slots in %s", async (tag, reason) => {
+		const file = collectDocument([{ path: "doc.md", content: "# Doc" }], "doc.md", "file");
+		const templateSource = { ...source, html: source.html.replace("</header>", tag + "</header>") };
+		await expect(compileDocumentToPreview(file, { templateSource })).rejects.toThrow(reason);
+	});
+
 	it("resolves a note's logo from the note directory when it replaces the template's image", async () => {
 		const file = collectDocument([{ path: "notes/doc.md", content: "---\nlogo: ./logo.svg\n---\n# Doc" }], "notes/doc.md", "file");
 		const injected = { ...source, html: source.html.replace('<h1 ', '<img data-pfpdf-slot="logo" src="data:image/svg+xml;base64,dGhlbWU="><h1 ') };

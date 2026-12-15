@@ -20,10 +20,12 @@ import {
 	type DocumentTarget,
 } from "../core/projectScope";
 import { getDocumentTemplate, type PfpdfdianSettings } from "../core/settings";
+import type { PfpdfAvailability } from "../pfpdfAvailability";
 import type { BuildScope } from "../core/types";
 import {
 	type AssetReader,
 	type BinaryDataUriCacheEntry,
+	collectDocumentAssets,
 	inlinePreviewAssets,
 	resolveVaultRelativePath,
 	type InlinedPreviewDocument,
@@ -36,6 +38,7 @@ import type { PreviewDocumentSession } from "./PreviewDocumentSession";
 
 export interface PreviewRendererHost {
 	readonly settings: PfpdfdianSettings;
+	readonly pfpdf: PfpdfAvailability;
 	getVaultBasePath(): string | null;
 	getTemplateArgument(target: DocumentTarget, vaultRoot: string, cwd: string): string | undefined;
 	notifyPreviewBindingChanged(): void;
@@ -50,7 +53,8 @@ export interface RefreshOptions {
 interface RenderEvents {
 	templateChanged(): void;
 	sourcesCollected(files: string[]): void;
-	rendered(document: InlinedPreviewDocument, templateIssue?: string, options?: RefreshOptions): void;
+	rendered(document: InlinedPreviewDocument, options?: RefreshOptions): void;
+	unavailable(reason: string): void;
 }
 
 interface CachedBib {
@@ -110,6 +114,18 @@ export class PreviewRenderer {
 
 	async render(file: TFile, opts?: RefreshOptions): Promise<void> {
 		const gen = this.session.beginRefresh();
+		try {
+			const directory = await this.plugin.pfpdf.forPreview();
+			if (!directory || !this.session.isCurrent(gen)) return;
+			await this.renderCurrent(file, gen, directory, opts);
+		} catch (error) {
+			if (!this.session.isCurrent(gen)) return;
+			this.session.watchedLocalAssets.clear();
+			this.events.unavailable(error instanceof Error ? error.message : t("Unable to preview this document.", "この文書をプレビューできません。"));
+		}
+	}
+
+	private async renderCurrent(file: TFile, gen: number, directory: string, opts?: RefreshOptions): Promise<void> {
 		const settings = this.plugin.settings;
 		const scopeRes = resolveProjectScope(
 			file.path,
@@ -155,16 +171,31 @@ export class PreviewRenderer {
 		this.session.watchedBibFiles = watchedBibs;
 
 		const vaultRoot = this.plugin.getVaultBasePath();
-		const cwd = vaultRoot ? path.resolve(vaultRoot, collected.baseDir) : "";
-		const templateArg = vaultRoot && this.session.target ? this.plugin.getTemplateArgument(this.session.target, vaultRoot, cwd) : undefined;
-		const selection = selectPreviewTemplate(settings.pfpdfCommand, cwd, collected.frontMatter, templateArg, settings.extraArgs, vaultRoot ?? undefined);
-		const resolved = vaultRoot ? await this.templateCache.resolve(selection) : undefined;
-		const templateSource = resolved?.source;
+		if (!vaultRoot) throw new Error(t("Live Preview requires a local vault.", "ライブプレビューにはローカルの保管庫が必要です。"));
+		const cwd = path.resolve(vaultRoot, collected.baseDir);
+		const templateArg = this.session.target ? this.plugin.getTemplateArgument(this.session.target, vaultRoot, cwd) : undefined;
+		const selection = selectPreviewTemplate(settings.pfpdfCommand, cwd, collected.frontMatter, templateArg, settings.extraArgs, vaultRoot);
+		this.session.effectiveTemplate = this.session.target && !getDocumentTemplate(settings, this.session.target)
+			? selection.template : "";
+		const sourceHash = fnv1aHash(collected.sourceFiles.map(name => name + "\u0000" + this.session.inputs.get(name))
+			.concat(settings.pfpdfCommand, settings.extraArgs, String(settings.enableHostFonts), selection.template, selection.invalidReason ?? "").join("\u0000"));
+		const resolved = await this.templateCache.resolve(selection, directory);
 		if (!this.session.isCurrent(gen)) return;
+		this.session.latestSourceHash = sourceHash;
+		if (!resolved.source) {
+			this.session.watchedLocalAssets = collectDocumentAssets(collected);
+			const assets = Array.from(this.session.watchedLocalAssets, name => {
+				const stat = this.app.vault.getFileByPath(name)?.stat;
+				return [name, stat?.mtime, stat?.size];
+			});
+			this.session.latestSourceHash += ":" + fnv1aHash(JSON.stringify([bibEntries, assets]));
+			this.events.unavailable(resolved.reason);
+			return;
+		}
 		const compiled = await compileDocumentToPreview(collected, {
 			bibEntries,
 			templateOverride: selection.template,
-			templateSource,
+			templateSource: resolved.source,
 			cover: selection.cover,
 			toc: selection.toc,
 			title: selection.title,
@@ -187,15 +218,8 @@ export class PreviewRenderer {
 		}
 
 		this.session.watchedLocalAssets = new Set(inlined.watchedLocalAssets);
-		this.session.effectiveTemplate = this.session.target && !getDocumentTemplate(settings, this.session.target)
-			? selection.template : "";
-		const templateIssue = resolved?.reason ?? (templateSource && !compiled.templateShell
-			? t('The template body needs an element with data-pfpdf-slot="content".', 'テンプレートの body には data-pfpdf-slot="content" を指定した要素が必要です。') : undefined);
-
-		const sourceHash = fnv1aHash(collected.sourceFiles.map(name => name + "\u0000" + this.session.inputs.get(name))
-			.concat(inlined.effectiveShellHash, inlined.binaryAssetHash).join("\u0000"));
-		this.session.latestSourceHash = sourceHash;
-		this.events.rendered(inlined, templateIssue, opts);
+		this.session.latestSourceHash = [sourceHash, inlined.effectiveShellHash, inlined.binaryAssetHash].join(":");
+		this.events.rendered(inlined, opts);
 	}
 
 	private async collectSourceInputs(

@@ -4,10 +4,7 @@ import { join, resolve } from "node:path";
 import { installedBrowserPath } from "./policy-checks.mjs";
 import { assertDrawerBodyClearOfStatusBar, checkPageLayout, selectZoom } from "./preview-layout.mjs";
 
-export async function checkPdfBuildAndViewer(page, root, resultsDir) {
-	const stubScriptPath = join(root, "scripts", "e2e", "stub-pfpdf.mjs");
-	const stubCommand = `"${process.execPath}" "${stubScriptPath}"`;
-
+export async function checkPdfBuildAndViewer(page, stubCommand, resultsDir) {
 	const persistedCommand = await page.evaluate(async ({ cmd, browserPath }) => {
 		const plugin = globalThis.app.plugins.plugins.pfpdfdian;
 		plugin.settings.pfpdfCommand = cmd;
@@ -20,6 +17,8 @@ export async function checkPdfBuildAndViewer(page, root, resultsDir) {
 	assert.equal(persistedCommand, stubCommand);
 
 	const previewRoot = page.locator(".pfpdfdian-preview-container").first();
+	await previewRoot.frameLocator("iframe.pfpdf-live-iframe")
+		.locator('.pfpdf-content [data-source-file="Sample.md"]').first().waitFor({ state: "attached" });
 	await page.evaluate(() => {
 		globalThis.app.commands.executeCommandById("pfpdfdian:export-pdf");
 	});

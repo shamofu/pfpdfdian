@@ -16,32 +16,42 @@ export interface LocalCommand extends ParsedCommand {
 	env: NodeJS.ProcessEnv;
 }
 
-export async function resolveLocalCommand(raw: string, env: NodeJS.ProcessEnv = process.env): Promise<LocalCommand> {
+type Installation = NonNullable<Awaited<ReturnType<typeof readPfpdfInstallation>>>;
+
+function setupGuidance(): string {
+	return t("Set pfpdf command to the installed pfpdf launcher from @pfnet-research/pfpdf or to node followed by the absolute path to its declared JavaScript entry point.", "「pfpdf コマンド」には @pfnet-research/pfpdf のランチャーを指定するか、node に続けてパッケージが指定する JavaScript 起動ファイルの絶対パスを入力してください。");
+}
+
+export async function resolveLocalCommand(raw: string, env: NodeJS.ProcessEnv = process.env, files?: Set<string>): Promise<LocalCommand & { installation?: Installation }> {
 	const parsed = parseCommandString(raw);
 	validateNoControlChars(raw, parsed.baseArgs);
 	const name = path.basename(parsed.command);
 	const isNode = /^node(?:\.exe)?$/i.test(name);
 	const local = isLocalAbsolutePath(parsed.command);
-	const setup = t("Set pfpdf command to the installed pfpdf executable or a trusted local wrapper.", "「pfpdf コマンド」にはインストール済みの pfpdf の実行ファイルか信頼できるローカルラッパーを指定してください。");
 	const fromPath = parsed.command === name && (isNode || /^pfpdf(?:\.(?:exe|cmd|bat|com))?$/i.test(name));
 	if ((!local && !fromPath) || packageLaunchers.test(name) || commandShells.test(name)) {
-		throw new Error(setup);
+		throw new Error(setupGuidance());
 	}
 	if (isNode) {
 		const [script] = parsed.baseArgs;
-		if (!script || !isLocalAbsolutePath(script) || !/\.[cm]?js$/i.test(script) ||
-			packageLaunchers.test(path.basename(script)) || !isRegularFile(script)) throw new Error(setup);
+		if (!script || !isLocalAbsolutePath(script) || !/\.js$/i.test(script) ||
+			packageLaunchers.test(path.basename(script))) throw new Error(setupGuidance());
+		files?.add(script);
+		if (!isRegularFile(script)) {
+			throw new Error(t("The pfpdf entry point is missing or unreadable. {setup}", "pfpdf の起動ファイルが見つからないか、読み取れません。{setup}", { setup: setupGuidance() }));
+		}
 	}
 	const windowsCommand = process.platform === "win32" ? resolveWindowsExecutable(parsed.command, process.cwd(), env) : undefined;
 	const executable = windowsCommand?.executable ?? (local ? parsed.command : (env.PATH ?? "").split(path.delimiter)
 		.filter(isLocalAbsolutePath).map(dir => path.join(dir, name)).find(isExecutableFile));
+	if (executable && isLocalAbsolutePath(executable)) files?.add(executable);
 	if (!executable || !isLocalAbsolutePath(executable) || !isExecutableFile(executable)) {
-		throw new Error(t("Could not find an installed executable for {command}. {setup}", "{command} の実行ファイルが見つかりません。{setup}", { command: parsed.command, setup }));
+		throw new Error(t("Could not find an installed executable for {command}. {setup}", "{command} の実行ファイルが見つかりません。{setup}", { command: parsed.command, setup: setupGuidance() }));
 	}
 	if (windowsCommand?.isBatch) {
-		const installation = await readPfpdfInstallation(executable).catch(() => undefined);
+		const installation = await readPfpdfInstallation(executable, files).catch(() => undefined);
 		if (!installation?.declaredLauncher || !installation.shimDirectory) {
-			throw new Error(t("Unrecognized Windows batch launcher. Set pfpdf command to node followed by the absolute path to the installed pfpdf JavaScript entry point or a trusted JavaScript wrapper.", "この Windows バッチは認識できません。「pfpdf コマンド」には node に続けて、インストール済みの pfpdf の JavaScript エントリーポイントか、信頼できる JavaScript ラッパーの絶対パスを指定してください。"));
+			throw new Error(t("Unrecognized Windows batch launcher. {setup}", "この Windows バッチは認識できません。{setup}", { setup: setupGuidance() }));
 		}
 		const adjacent = path.join(installation.shimDirectory, "node.exe");
 		const node = isExecutableFile(adjacent) ? adjacent : resolveWindowsExecutable("node.exe", process.cwd(), env).executable;
@@ -52,10 +62,31 @@ export async function resolveLocalCommand(raw: string, env: NodeJS.ProcessEnv = 
 			const inherited = getEnvCaseInsensitive(env, "NODE_PATH");
 			env = mergeProcessEnv(env, { NODE_PATH: [installation.nodePathPrefix, inherited].filter(Boolean).join(path.delimiter) });
 		}
-		return { command: node, baseArgs: [installation.launcher], options: parsed.baseArgs, env };
+		files?.add(node);
+		return { command: node, baseArgs: [installation.launcher], options: parsed.baseArgs, env, installation };
 	}
 	return { command: executable, env, baseArgs: isNode ? parsed.baseArgs.slice(0, 1) : [],
 		options: isNode ? parsed.baseArgs.slice(1) : parsed.baseArgs };
+}
+
+/** Use one package and its declared entry point for Live, builds and diagnostics. */
+export async function resolveInstalledPfpdf(raw: string, env: NodeJS.ProcessEnv = process.env, files?: Set<string>) {
+	const { installation: batch, ...command } = await resolveLocalCommand(raw, env, files);
+	const entry = command.baseArgs[0] ?? command.command;
+	const installation = batch ?? await readPfpdfInstallation(entry, files).catch(() => undefined);
+	if (!installation?.declaredLauncher || (process.platform === "win32" && !command.baseArgs.length) ||
+		(!batch && command.baseArgs.length && installation.shimDirectory)) {
+		throw new Error(t("Could not verify the @pfnet-research/pfpdf package and its launcher. {setup}", "@pfnet-research/pfpdf パッケージと起動ファイルの一致を確認できません。{setup}", { setup: setupGuidance() }));
+	}
+	if (command.baseArgs.length) {
+		const runtime = await fs.promises.realpath(command.command).catch(() => undefined);
+		if (!runtime || !isLocalAbsolutePath(runtime)) throw new Error(setupGuidance());
+		files?.add(runtime);
+		command.baseArgs = [installation.launcher];
+	} else {
+		command.command = installation.executable;
+	}
+	return { command, directory: installation.directory, installation };
 }
 
 export function mergeProcessEnv(
@@ -168,6 +199,7 @@ export function resolveWindowsExecutable(
 	const hasKnownExt = WINDOWS_KNOWN_EXE_EXT_RE.test(command);
 
 	for (const dir of pathDirs) {
+		if (!isLocalAbsolutePath(dir)) continue;
 		if (hasKnownExt) {
 			const candidate = path.join(dir, command);
 			if (isRegularFile(candidate)) {

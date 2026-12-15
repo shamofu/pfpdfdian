@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { PFPDF_TEMPLATE_PRESETS } from "../../src/core/frontmatterPresets";
-import { getTemplatePresetCss } from "../../src/preview/templatePresetStyles";
 import { resolvePageDimensions } from "../../src/preview/paperSize";
+import { liveTemplateStyles } from "../../src/preview/templateStyles";
+import { installedPreset } from "./templateFixture";
 
 describe("templateStyles", () => {
 	it("resolves all standard pfpdf page sizes, landscape mode, and custom CSS dimensions", () => {
@@ -26,13 +27,14 @@ describe("templateStyles", () => {
 		});
 	});
 
-	it("returns distinct CSS presets for all 7 pfpdf templates honoring page_size", () => {
+	it("applies the installed styles for all 7 pfpdf presets and honors page_size", async () => {
 		const rendered = new Set<string>();
 		for (const preset of PFPDF_TEMPLATE_PRESETS) {
-			const css = getTemplatePresetCss(preset, "JIS-B5");
+			const source = await installedPreset(preset);
+			const css = liveTemplateStyles(source.css, "JIS-B5");
 			expect(css).toContain("--pfpdf-page-width: 182mm;");
 			expect(css).toContain("--pfpdf-page-height: 257mm;");
-			expect(css).toContain(`pfpdf template: ${preset}`);
+			expect(css).toContain("@page");
 			rendered.add(css);
 		}
 		expect(rendered.size).toBe(7);
