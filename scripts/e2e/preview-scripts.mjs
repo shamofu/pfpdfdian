@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { setPreviewCheckbox } from "./preview-checkbox.mjs";
 
-export async function checkScriptSync(page) {
+export async function checkScriptSync(page, resultsDir) {
 	const second = await page.evaluateHandle(async () => {
 		const { vault, workspace } = globalThis.app;
 		const file = await vault.create("Script peer.md", globalThis.__pfpdfE2eMdLeaf.view.editor.getValue());
@@ -25,8 +26,7 @@ export async function checkScriptSync(page) {
 	try {
 		await checkBoth(true);
 		const toolbar = previews.filter({ has: page.locator(".pfpdfdian-status-target", { hasText: "Sample.md" }) });
-		await toolbar.getByRole("button", { name: "Preview options" }).click();
-		await toolbar.getByRole("checkbox", { name: "Run scripts" }).uncheck();
+		await setPreviewCheckbox(toolbar, "Run scripts", false, resultsDir);
 		await page.keyboard.press("Escape");
 		await page.waitForFunction(async () =>
 			(await globalThis.app.plugins.plugins.pfpdfdian.loadData()).enableScriptsInLivePreview === false);
@@ -64,8 +64,7 @@ export async function checkScriptSync(page) {
 		await second.evaluate(({ file }) => globalThis.app.vault.delete(file));
 		const emptyFrame = previews.locator("iframe.pfpdf-live-iframe[hidden]");
 		await emptyFrame.waitFor({ state: "attached" });
-		await toolbar.getByRole("button", { name: "Preview options" }).click();
-		await toolbar.getByRole("checkbox", { name: "Run scripts" }).check();
+		await setPreviewCheckbox(toolbar, "Run scripts", true, resultsDir);
 		await page.keyboard.press("Escape");
 		await toolbar.frameLocator("iframe.pfpdf-live-iframe").locator("#e2e-script-target[data-boot-id]").waitFor({ state: "attached" });
 		assert.ok(await emptyFrame.evaluate(frame => !frame.srcdoc), "Enabling scripts must not reload a deleted note");

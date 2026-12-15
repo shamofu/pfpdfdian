@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { setPreviewCheckbox } from "./preview-checkbox.mjs";
 
 async function checkFolderCitation(page, frame, path) {
 	await page.evaluate(path => {
@@ -19,7 +20,7 @@ async function checkFolderCitation(page, frame, path) {
 	await frame.locator('a.pfpdf-citation[href="#pfpdf-ref-chapter2026"]').waitFor({ state: "attached" });
 }
 
-export async function checkChapterLifecycle(page, root) {
+export async function checkChapterLifecycle(page, root, resultsDir) {
 	const folder = "Chapter lifecycle";
 	const invalidTheme = "Incomplete lifecycle theme";
 	const first = folder + "/01-first.md";
@@ -128,8 +129,7 @@ export async function checkChapterLifecycle(page, root) {
 	assert.equal(await page.evaluate(() => globalThis.finishChapterRenameCount()), 1, "Renaming a sibling chapter must collect the folder once");
 	await showChapter(renamed);
 	await page.waitForFunction(path => globalThis.app.workspace.getLeavesOfType("pfpdfdian-preview")[0]?.view.getBoundFile()?.path === path, renamed);
-	await preview.getByRole("button", { name: "Preview options" }).click();
-	await preview.getByRole("checkbox", { name: "Pin preview" }).check();
+	await setPreviewCheckbox(preview, "Pin preview", true, resultsDir);
 	await preview.getByRole("button", { name: "Preview options" }).click();
 	const setCommand = value => page.evaluate(async value => {
 		await globalThis.app.setting.pluginTabs.find(tab => tab.id === "pfpdfdian").setControlValue("pfpdfCommand", value);

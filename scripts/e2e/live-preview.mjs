@@ -167,8 +167,8 @@ export async function checkLiveMultipageZoom(page, resultsDir, initialBootId) {
 	return "Live pages wrapped at different zoom levels and retained the running script.";
 }
 
-export async function checkDisabledScripts(page) {
-	await bounded(checkScriptSync(page), 45_000, "synchronizing script execution across two previews");
+export async function checkDisabledScripts(page, resultsDir) {
+	await bounded(checkScriptSync(page, resultsDir), 45_000, "synchronizing script execution across two previews");
 	await page.evaluate(() => globalThis.app.commands.executeCommandById("pfpdfdian:toggle-scripts"));
 	const frame = page.frameLocator("iframe.pfpdf-live-iframe");
 	await frame.getByText("pending", { exact: true }).first().waitFor({ state: "attached" });

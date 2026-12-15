@@ -19,10 +19,11 @@ export async function bounded(promise, timeoutMs, description) {
 
 export async function waitFor(getValue, timeoutMs, description) {
 	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		const value = await getValue();
+	for (let remaining = timeoutMs; remaining > 0; remaining = deadline - Date.now()) {
+		const value = await getValue(remaining);
 		if (value) return value;
-		await delay(100);
+		const pause = Math.min(100, deadline - Date.now());
+		if (pause > 0) await delay(pause);
 	}
 	throw new Error(`Timed out: ${description}`);
 }

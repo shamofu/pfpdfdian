@@ -3,6 +3,7 @@ import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { installStubPfpdf, pfpdfCommand } from "./pfpdf-fixture.mjs";
 import { installedBrowserPath } from "./policy-checks.mjs";
+import { setPreviewCheckbox } from "./preview-checkbox.mjs";
 
 async function setSetting(page, key, value) {
 	await page.evaluate(async ({ key, value }) => {
@@ -38,7 +39,7 @@ async function assertBlockedBuilds(page) {
 	assert.match(result.reason, /pfpdf/i);
 }
 
-async function checkPinnedRecovery(page) {
+async function checkPinnedRecovery(page, resultsDir) {
 	await page.evaluate(async () => {
 		const { workspace, vault } = globalThis.app;
 		const pane = workspace.getLeaf("split", "vertical");
@@ -50,8 +51,7 @@ async function checkPinnedRecovery(page) {
 	const pinned = page.locator(".pfpdfdian-preview-container").filter({
 		has: page.locator(".pfpdfdian-status-target", { hasText: "Recovery" }),
 	});
-	await pinned.getByRole("button", { name: "Preview options" }).click();
-	await pinned.getByRole("checkbox", { name: "Pin preview" }).check();
+	await setPreviewCheckbox(pinned, "Pin preview", true, resultsDir);
 	await pinned.getByRole("button", { name: "Preview options" }).click();
 	await page.evaluate(async () => {
 		const { workspace, vault } = globalThis.app;
@@ -63,8 +63,7 @@ async function checkPinnedRecovery(page) {
 		.map(({ view }) => [view.isPinned(), view.getBoundFile()?.path]));
 	for (const keepPin of [true, false]) {
 		if (!keepPin) {
-			await pinned.getByRole("button", { name: "Preview options" }).click();
-			await pinned.getByRole("checkbox", { name: "Pin preview" }).uncheck();
+			await setPreviewCheckbox(pinned, "Pin preview", false, resultsDir);
 			await pinned.getByRole("button", { name: "Preview options" }).click();
 			await page.evaluate(() => {
 				const { workspace } = globalThis.app;
@@ -82,7 +81,7 @@ async function checkPinnedRecovery(page) {
 	}
 }
 
-export async function checkPfpdfRequired(page, runtime) {
+export async function checkPfpdfRequired(page, runtime, resultsDir) {
 	const directory = join(runtime, "missing pfpdf");
 	const theme = "Setup template";
 	await setSetting(page, "pfpdfCommand", pfpdfCommand(directory));
@@ -260,7 +259,7 @@ export async function checkPfpdfRequired(page, runtime) {
 	await setSetting(page, "customTemplatePath", "");
 	await preview.frameLocator("iframe.pfpdf-live-iframe").locator(".pfpdf-content #setup-script", { hasText: "Ran" }).waitFor();
 	await status.waitFor({ state: "hidden" });
-	await checkPinnedRecovery(page);
+	await checkPinnedRecovery(page, resultsDir);
 	await page.evaluate(() => {
 		const { workspace } = globalThis.app;
 		for (const pane of workspace.getLeavesOfType("pfpdfdian-preview")) pane.detach();

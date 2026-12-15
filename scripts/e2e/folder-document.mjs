@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { setPreviewCheckbox } from "./preview-checkbox.mjs";
 
 async function activateChapter(page, path) {
 	await page.evaluate(path => {
@@ -10,7 +11,7 @@ async function activateChapter(page, path) {
 	await page.waitForFunction(path => globalThis.app.workspace.getLeavesOfType("pfpdfdian-preview")[0].view.getBoundFile()?.path === path, path);
 }
 
-export async function checkFolderDocument(page, root, browserPath, selectZoom) {
+export async function checkFolderDocument(page, root, browserPath, selectZoom, resultsDir) {
 	const folder = "Shared report";
 	const templates = "Shared report theme";
 	const files = ["A.md", "B.md", "C.md"].map(name => folder + "/" + name);
@@ -91,8 +92,7 @@ export async function checkFolderDocument(page, root, browserPath, selectZoom) {
 	assert.equal(await preview.getByRole("button", { name: "Zoom and pages" }).innerText(), "85%");
 	assert.deepEqual(await input.evaluate(el => [el === window.__folderInput, el.value, scrollY]), [true, "retained input", initialScroll]);
 
-	await preview.getByRole("button", { name: "Preview options" }).click();
-	await preview.getByRole("checkbox", { name: "Sync scrolling" }).check();
+	await setPreviewCheckbox(preview, "Sync scrolling", true, resultsDir);
 	await page.keyboard.press("Escape");
 	await activateChapter(page, files[2]);
 	await frame.locator(".pfpdf-sync-active", { hasText: "Gamma" }).waitFor({ state: "attached" });

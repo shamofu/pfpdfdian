@@ -21,6 +21,8 @@ export async function prepareResultsDirectory(resultsDir) {
 		"live-pages-wide-dark.png",
 		"pdf-pages.png",
 		"failure.png",
+		"checkbox-failure.json",
+		"checkbox-failure.png",
 		"japanese-browser-picker.json",
 		"japanese-browser-picker.png",
 	]) {

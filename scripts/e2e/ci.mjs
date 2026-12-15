@@ -18,6 +18,7 @@ import { checkPdfBuildAndViewer, checkPdfBuildEmptyFrontmatter } from "./pdf-vie
 import { installStubPfpdf } from "./pfpdf-fixture.mjs";
 import { checkPfpdfRequired } from "./pfpdf-required.mjs";
 import { checkOfflinePdf, checkTemplateNetwork, installedBrowserPath, startOfflineProxy } from "./policy-checks.mjs";
+import { observePreviewInput } from "./preview-checkbox.mjs";
 import { selectZoom } from "./preview-layout.mjs";
 import { createResults, prepareResultsDirectory } from "./results.mjs";
 import { prepareProbe } from "./run.mjs";
@@ -75,9 +76,10 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 		);
 
 		await recordCheck("plugin-clean-load", () => checkCleanLoad(page, distManifest, resultsDir));
+		await observePreviewInput(page);
 		const stub = await installStubPfpdf(join(runtime, "stub pfpdf"));
 		await recordCheck("searchable-plugin-settings", () => checkSearchableSettings(page, stub));
-		await recordCheck("pfpdf-required", () => checkPfpdfRequired(page, runtime));
+		await recordCheck("pfpdf-required", () => checkPfpdfRequired(page, runtime, resultsDir));
 
 		let initialBootId = "";
 		await recordCheck("live-preview-render-and-sandbox", async () => {
@@ -91,7 +93,7 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 		await recordCheck("live-preview-incremental-edit", () => checkIncrementalEdit(page, initialBootId));
 		await recordCheck("live-multipage-zoom", () => checkLiveMultipageZoom(page, resultsDir, initialBootId));
 		await recordCheck("editor-tab-accepts-highlighted-suggestion", () => checkSuggestionKeys(page));
-		await recordCheck("disabled-document-scripts", () => checkDisabledScripts(page));
+		await recordCheck("disabled-document-scripts", () => checkDisabledScripts(page, resultsDir));
 		await recordCheck("paginated-editor-preview-sync", () => checkPaginatedEditorSync(page));
 		await recordCheck("offline-template-resources", () => checkTemplateNetwork(page, runtime));
 
@@ -102,8 +104,8 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 		await recordCheck("preview-only-editing-assistance", () => checkPreviewOnlyAssistance(page));
 
 		await recordCheck("pfn-cover-paint", () => checkPfnCoverPaint(page, join(resultsDir, "pfn-cover.png"), selectZoom));
-		await recordCheck("persistent-folder-document", () => checkFolderDocument(page, root, installedBrowserPath(), selectZoom));
-		await recordCheck("chapter-lifecycle", () => checkChapterLifecycle(page, root));
+		await recordCheck("persistent-folder-document", () => checkFolderDocument(page, root, installedBrowserPath(), selectZoom, resultsDir));
+		await recordCheck("chapter-lifecycle", () => checkChapterLifecycle(page, root, resultsDir));
 
 		let selectedBrowser = installedBrowserPath();
 		await recordCheck("installed-browser-picker", async () => {
