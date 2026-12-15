@@ -144,13 +144,33 @@ describe("local template resolution", () => {
 			put(path.join(preset, "slides-style.css"), ".inside { margin: 0 }"),
 		]);
 		const selected = selectPreviewTemplate("pfpdf", root, note("slides: true"), undefined, "");
-		const { source } = await readPreviewTemplate(selected, root);
+		const { source, reason } = await readPreviewTemplate(selected, root);
+		expect(reason).toBeUndefined();
 		expect(source?.html).toBe(html('<main data-pfpdf-slot="content">slide variant</main>'));
 		expect(source?.css).toContain(".slide");
 		expect(source?.css).toContain(".inside");
 		expect(source?.css).not.toContain(".body");
 		await fs.unlink(path.join(preset, "slides-template.html"));
 		expect((await readPreviewTemplate(selected, root)).reason).toContain("slides-template.html");
+	});
+
+	it.each(["preset", "custom"])("loads and watches shared slide CSS through linked resources for a %s template", async kind => {
+		const data = path.join(root, "data");
+		const templates = path.join(data, "templates");
+		const shared = path.join(templates, "slides.css");
+		await put(shared, ".slide { color: purple }");
+		await fs.symlink(data, path.join(root, "resources"), process.platform === "win32" ? "junction" : "dir");
+		const custom = kind === "custom" ? path.join(root, "custom") : undefined;
+		await makeTemplate(custom ?? path.join(templates, "default"));
+		const selected = selectPreviewTemplate("pfpdf", root, note("slides: true"), custom, "");
+		const changed = vi.fn();
+		cache = new PreviewTemplateCache(changed);
+		const { source, reason } = await cache.resolve(selected, root);
+		expect(reason).toBeUndefined();
+		expect(source?.css).toContain("color: purple");
+		await put(shared, ".slide { color: green }");
+		await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+		expect((await cache.resolve(selected, root)).source?.css).toContain("color: green");
 	});
 
 	it("caches across edits, invalidates replaced imports, and stops watching a deselected template", async () => {

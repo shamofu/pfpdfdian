@@ -281,17 +281,18 @@ export async function readPreviewTemplate(selection: TemplateSelection, director
 		if (/^git::/i.test(template)) return { reason: t("Git templates are fetched during PDF builds. Choose a local copy to use this template in Live Preview.", "Git テンプレートは PDF を作成するときに取得します。ライブプレビューで使うにはローカルのコピーを選んでください。") };
 		if (/^(?:https?:|ssh:|git:|git@)/i.test(template)) return { reason: t("pfPDF Git template sources start with git::. Choose a local directory for Live Preview.", "pfpdf の Git テンプレートの取得元は git:: で始まります。ライブプレビューではローカルのフォルダーを選んでください。") };
 		const bundled = isValidTemplateValue(template);
-		const root = path.join(directory, "resources", "templates");
+		let root = path.join(directory, "resources", "templates");
 		const requested = bundled ? path.join(root, template) : path.resolve(cwd, template);
 		files.add(requested);
 		const dir = await io.realpath(requested).catch(() => undefined);
 		if (!dir || !(await io.stat(dir)).isDirectory()) return { reason: t("Template directory missing or unreadable: {path}", "テンプレートフォルダー「{path}」が見つからないか、読み取れません。", { path: requested }) };
-		const roots = [bundled ? await io.realpath(root) : dir];
+		if (bundled || slides) root = await io.realpath(root);
+		const roots = [bundled ? root : dir];
 		if (!bundled && selection.vaultRoot) {
 			const vault = await io.realpath(selection.vaultRoot);
 			if (inside(vault, dir)) roots.push(vault);
 		}
-		if (slides && !bundled) roots.push(await io.realpath(root));
+		if (slides && !bundled) roots.push(root);
 		const slideHtml = path.join(dir, "slides-template.html");
 		if (slides) files.add(slideHtml);
 		const prefix = slides && fs.existsSync(slideHtml) ? "slides-" : "";
