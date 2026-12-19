@@ -112,6 +112,8 @@ For a Git template, enter the `git::` source in **Default custom template path**
 
 An empty custom directory uses the source location. Building or exporting again to the same path can replace the previous PDF.
 
+To stop a build or export while the preview is preparing it, select **Cancel** in that pane. If you cancel before pfpdf starts, the existing PDF stays unchanged. Start a new build or export when you're ready to try again.
+
 The build log shows output as it arrives. It closes on success and opens on failure. Select **Toggle build log** to reopen it. Scroll to the end to follow new output. Build uses `--log-level info` by default. Set `--log-level` in the command or extra arguments to change it.
 
 ## Scripts, network, and file access

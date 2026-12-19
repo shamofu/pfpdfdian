@@ -33,6 +33,7 @@ interface PdfBuildHost {
 export interface PdfBuildOptions {
 	targetFile?: TFile;
 	exportPermanent?: boolean;
+	launchSignal?: AbortSignal;
 	callbacks?: PfpdfRunCallbacks;
 }
 
@@ -81,7 +82,7 @@ export class PdfBuildController {
 	}
 
 	public isPdfBuilding(): boolean {
-		return this.pdfRunner.isRunning();
+		return this.pdfRunner.isRunning("build");
 	}
 
 	public cancelPdfBuild(): boolean {
@@ -97,12 +98,16 @@ export class PdfBuildController {
 	}
 
 	public async buildPdfOnDemand(options?: PdfBuildOptions): Promise<PfpdfBuildResult | null> {
-		if (!await this.host.pfpdf.check()) {
+		const signal = options?.launchSignal;
+		const available = await this.host.pfpdf.check();
+		if (signal?.aborted) return null;
+		if (!available) {
 			new Notice(this.host.pfpdf.reason);
 			return null;
 		}
 		const installation = this.host.pfpdf.installation;
 		if (!installation) return null;
+		const isCurrent = () => !signal?.aborted && this.host.pfpdf.installation === installation;
 		const targetFile = options?.targetFile ?? this.resolveTargetFile();
 		if (!targetFile) {
 			new Notice(t("Open a Markdown note before running pfpdf.", "pfpdf を実行する前に Markdown ノートを開いてください。"));
@@ -174,15 +179,17 @@ export class PdfBuildController {
 			this.host.settings.hasSeenPdfRendererNotice = true;
 			await this.host.saveSettings();
 		}
-		if (this.host.pfpdf.installation !== installation) return null;
+		if (!isCurrent()) return null;
 		if (mode === "temp") this.sessionTempPdfs.add(outputPath);
 		await this.flushUnsavedMarkdownFiles(targetFile, scopeRes.scope, scopeRes.folderPath);
+		if (!isCurrent()) return null;
 
 		const sources = await readBuildSources(this.host.app.vault, target, inputPath);
-		if (this.host.pfpdf.installation !== installation) return null;
+		if (!isCurrent()) return null;
 		const preparedInput = await preparePfpdfBuildInput({ inputPath, scope: scopeRes.scope, sources });
 
 		try {
+			if (!isCurrent()) return null;
 			const request = {
 				command: pfpdfCommand,
 				showProgress: !options?.exportPermanent,
@@ -198,8 +205,8 @@ export class PdfBuildController {
 			// Capture the actual build inputs before starting the renderer. The editor
 			// may switch notes or templates while Chromium is producing this PDF.
 			const templateSnapshot = await this.readBuildTemplate(request, vaultBasePath, installation.directory, preparedInput.frontMatter);
-			if (this.host.pfpdf.installation !== installation) return null;
-			const result = await this.pdfRunner.build(request, options?.callbacks);
+			if (!isCurrent()) return null;
+			const result = await this.pdfRunner.build(request, options?.callbacks, signal);
 			if (result.success && templateSnapshot) {
 				result.contentLayout = await measurePdfTemplate(document, templateSnapshot.source, templateSnapshot.selection);
 			}

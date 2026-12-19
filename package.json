@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "check:pdf-cancellation": "node scripts/check-pdf-cancellation.mjs",
     "probe": "node scripts/e2e/run.mjs",
     "probe:prepare": "node scripts/e2e/run.mjs --prepare-only",
     "test:e2e": "node scripts/e2e/ci.mjs"

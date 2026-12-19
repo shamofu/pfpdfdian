@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { buildMinimalPdfBuffer } from "./stub-pfpdf.mjs";
+import { bounded } from "./timing.mjs";
 
 async function openBuildNote(page, command, browserPath, note, showNotice = false) {
 	await page.evaluate(async ({ command, browserPath, note, showNotice }) => {
@@ -22,6 +24,81 @@ async function openBuildNote(page, command, browserPath, note, showNotice = fals
 	const preview = page.locator(".pfpdfdian-preview-container");
 	await preview.locator("iframe.pfpdf-live-iframe").waitFor();
 	return preview;
+}
+
+export async function checkPendingCancellation(page, command, runtime, browserPath) {
+	const note = "Pending PDF.md";
+	const preview = await openBuildNote(page, command, browserPath, note);
+	await preview.frameLocator("iframe.pfpdf-live-iframe").getByText("Build log test.", { exact: true }).first().waitFor();
+	const build = preview.getByRole("button", { name: "Build PDF", exact: true });
+	const cancel = preview.getByRole("button", { name: "Cancel", exact: true });
+	const directory = await mkdtemp(join(runtime, "pending-"));
+	const output = join(directory, "Pending PDF.pdf");
+	const previous = buildMinimalPdfBuffer("Keep this PDF");
+	await writeFile(output, previous);
+	for (const exporting of [false, true]) {
+		const pending = await page.evaluateHandle(({ directory, note }) => {
+			const { plugins, vault } = globalThis.app;
+			const plugin = plugins.plugins.pfpdfdian;
+			const { pdfOutputMode, customOutputDir } = plugin.settings;
+			Object.assign(plugin.settings, { pdfOutputMode: "custom", customOutputDir: directory });
+			const read = vault.read;
+			const build = plugin.buildPdfOnDemand;
+			const release = Promise.withResolvers();
+			const requests = [];
+			const jobs = [];
+			let starts = 0;
+			let reading = false;
+			vault.read = async function (file) {
+				if (file.path === note && requests.length) {
+					reading = true;
+					await release.promise;
+				}
+				return read.call(this, file);
+			};
+			plugin.buildPdfOnDemand = function (options) {
+				requests.push(options.exportPermanent);
+				const callbacks = options.callbacks;
+				const result = build.call(this, {
+					...options,
+					callbacks: { ...callbacks, onStart(info) { starts++; callbacks?.onStart?.(info); } },
+				});
+				jobs.push(result);
+				return result;
+			};
+			return {
+				get reading() { return reading; },
+				async finish() {
+					vault.read = read;
+					plugin.buildPdfOnDemand = build;
+					release.resolve();
+					try {
+						await Promise.all(jobs);
+						return { requests, starts };
+					} finally {
+						Object.assign(plugin.settings, { pdfOutputMode, customOutputDir });
+					}
+				},
+			};
+		}, { directory, note });
+		let observed;
+		try {
+			if (exporting) {
+				await page.evaluate(() => { globalThis.app.commands.executeCommandById("pfpdfdian:export-pdf"); });
+			} else {
+				await build.click();
+			}
+			await page.waitForFunction(state => state.reading, pending);
+			await cancel.click();
+		} finally {
+			observed = await bounded(pending.evaluate(state => state.finish()), 30_000, "settling cancelled PDF work");
+			await pending.dispose();
+		}
+		assert.deepEqual(observed, { requests: [exporting], starts: 0 });
+		assert.deepEqual(await readFile(output), previous);
+		await build.waitFor();
+	}
+	return "Cancelling a pending export or build submitted no extra request, started no CLI and preserved the existing PDF.";
 }
 
 export async function checkBuildLog(page, command, runtime, browserPath) {

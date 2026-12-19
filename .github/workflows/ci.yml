@@ -94,6 +94,15 @@ jobs:
       - name: Run ESLint and Stylelint
         run: pnpm lint
 
+      - name: Check PDF cancellation in the model and plugin
+        timeout-minutes: 5
+        run: |
+          export JAVA="${JAVA_HOME_25_X64:?Java 25 is required}/bin/java"
+          export TLA2TOOLS="$RUNNER_TEMP/tla2tools.jar"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+            --output "$TLA2TOOLS" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          pnpm run check:pdf-cancellation
+
       - name: Audit production dependencies (advisory)
         continue-on-error: true
         run: pnpm audit --prod
@@ -162,6 +171,9 @@ jobs:
       - name: Run Obsidian E2E tests on Ubuntu
         if: runner.os == 'Linux'
         run: xvfb-run -a --server-args='-screen 0 1600x1200x24' pnpm test:e2e
+
+      - name: Require both PDF cancellation checks in the desktop report
+        run: node scripts/check-pdf-cancellation.mjs --desktop-report .test-runtime/results/report.json
 
       - name: Upload E2E diagnostics
         if: always()

@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createApplication } from "./application.mjs";
 import { distDirectory } from "./artifact-identity.mjs";
 import { checkBrowserPicker, checkSavedBrowser } from "./browser-picker.mjs";
-import { checkBuildLog } from "./build-log.mjs";
+import { checkBuildLog, checkPendingCancellation } from "./build-log.mjs";
 import { checkChapterLifecycle } from "./chapter-lifecycle.mjs";
 import { checkPfnCoverPaint } from "./cover-paint.mjs";
 import { checkPreviewOnlyAssistance, checkSuggestionKeys } from "./editor-assistance.mjs";
@@ -120,6 +120,7 @@ export async function runCiE2e(printReference, benchmarkBundle) {
 			return "The saved executable reappeared in Settings after a full Obsidian process restart in the same isolated profile.";
 		});
 		await recordCheck("offline-pdf-build-and-export", () => checkOfflinePdf(page, selectedBrowser, browserCache));
+		await recordCheck("pending-pdf-cancellation", () => checkPendingCancellation(page, stub, runtime, selectedBrowser));
 		await recordCheck("live-cli-log", () => checkBuildLog(page, stub, runtime, selectedBrowser));
 		await recordCheck("japanese-plugin-interface", () => checkJapaneseInterface(page, browserCache, root, resultsDir, selectedBrowser, stub));
 

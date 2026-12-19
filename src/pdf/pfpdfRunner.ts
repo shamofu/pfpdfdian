@@ -20,6 +20,10 @@ export interface PfpdfRunCallbacks {
 	onStart?: (info: { command: string; args: string[]; cwd: string }) => void;
 }
 
+function cancelledLaunch(command: string, args: string[]): PfpdfBuildResult {
+	return failedPfpdfResult({ command, args, cancelled: true, classification: t("Cancelled", "キャンセル") });
+}
+
 function resolveDefaultCwd(inputPath: string, scope?: BuildScope): string {
 	if (scope === "folder") {
 		return inputPath;
@@ -34,18 +38,20 @@ function resolveDefaultCwd(inputPath: string, scope?: BuildScope): string {
 	return path.dirname(inputPath);
 }
 
+type ProcessKind = "build" | "doctor";
+
 export class PfpdfRunner {
-	private activeProcess: ChildProcess | null = null;
+	private activeProcess: { child: ChildProcess; kind: ProcessKind } | null = null;
 	private cancelRequested = false;
 	private launchGeneration = 0;
 
-	public isRunning(): boolean {
-		return this.activeProcess !== null;
+	public isRunning(kind?: ProcessKind): boolean {
+		return this.activeProcess !== null && (kind === undefined || this.activeProcess.kind === kind);
 	}
 
 	public cancel(): boolean {
 		this.launchGeneration++;
-		const proc = this.activeProcess;
+		const proc = this.activeProcess?.child;
 		if (!proc) {
 			return false;
 		}
@@ -57,6 +63,7 @@ export class PfpdfRunner {
 	public async build(
 		req: PfpdfBuildRequest,
 		callbacks?: PfpdfRunCallbacks,
+		launchSignal?: AbortSignal,
 	): Promise<PfpdfBuildResult> {
 		const generation = this.launchGeneration;
 		const commandStr = req.command?.trim() || "pfpdf";
@@ -75,6 +82,7 @@ export class PfpdfRunner {
 			});
 		}
 
+		if (launchSignal?.aborted) return cancelledLaunch(parsed.command, cliArgs);
 		const cwd = req.cwd ?? resolveDefaultCwd(req.inputPath, req.scope);
 
 		try {
@@ -91,7 +99,8 @@ export class PfpdfRunner {
 			});
 		}
 
-		const result = await this.run(generation, parsed, cliArgs, cwd, callbacks, req.timeoutMs);
+		if (launchSignal?.aborted) return cancelledLaunch(parsed.command, cliArgs);
+		const result = await this.run("build", generation, parsed, cliArgs, cwd, callbacks, req.timeoutMs);
 		return {
 			...result,
 			outputPath: req.outputPath,
@@ -112,7 +121,7 @@ export class PfpdfRunner {
 			for (const option of readPfpdfOptions(baseOptions)) {
 				if (option.kind === "flag" && option.name === "--host-fonts") args.push(option.name);
 			}
-			return this.run(generation, parsed, args, cwd, callbacks);
+			return this.run("doctor", generation, parsed, args, cwd, callbacks);
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			return failedPfpdfResult({ command: commandStr, args: [], classification: message });
@@ -120,6 +129,7 @@ export class PfpdfRunner {
 	}
 
 	private async run(
+		kind: ProcessKind,
 		generation: number,
 		parsed: LocalCommand,
 		args: string[],
@@ -128,10 +138,7 @@ export class PfpdfRunner {
 		timeoutMs?: number,
 	): Promise<PfpdfBuildResult> {
 		if (generation !== this.launchGeneration) {
-			return failedPfpdfResult({
-				command: parsed.command, args, cancelled: true,
-				classification: t("Cancelled", "キャンセル"),
-			});
+			return cancelledLaunch(parsed.command, args);
 		}
 		if (this.activeProcess !== null) {
 			return failedPfpdfResult({
@@ -172,7 +179,7 @@ export class PfpdfRunner {
 					processTimers.clearTimeout(timeoutHandle);
 					timeoutHandle = null;
 				}
-				if (this.activeProcess === child) {
+				if (this.activeProcess?.child === child) {
 					this.activeProcess = null;
 				}
 				resolve(result);
@@ -198,7 +205,7 @@ export class PfpdfRunner {
 				return;
 			}
 
-			this.activeProcess = child;
+			this.activeProcess = { child, kind };
 			callbacks?.onStart?.({ ...invocation, cwd });
 
 			if (timeoutMs && timeoutMs > 0) {
@@ -275,7 +282,7 @@ export class PfpdfRunner {
 	private terminateProcessTree(proc: ChildProcess): void {
 		const safeKill = (signal?: NodeJS.Signals): void => {
 			try {
-				if (this.activeProcess === proc && proc.exitCode === null && proc.signalCode === null) {
+				if (this.activeProcess?.child === proc && proc.exitCode === null && proc.signalCode === null) {
 					proc.kill(signal);
 				}
 			} catch {

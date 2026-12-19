@@ -39,6 +39,18 @@ Use `pnpm lint:js` to check TypeScript and `package.json`. Use `pnpm lint:css` t
 
 Use a temporary package for tests that need control over the CLI. The [desktop fixture](./scripts/e2e/pfpdf-fixture.mjs) creates the package manifest, declared launcher, and preset directories. The [installation checks](./scripts/e2e/pfpdf-required.mjs) remove and restore that fixture. Keep these tests separate from the [offline PDF check](./scripts/e2e/policy-checks.mjs), which runs the installed CLI and browser.
 
+### Check PDF cancellation
+
+Use Java 25 and download [tla2tools.jar from TLA+ Tools 1.7.4](https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar). Set `TLA2TOOLS` to the path to the downloaded JAR. If needed, set `JAVA` to the Java 25 executable.
+
+```sh
+pnpm run check:pdf-cancellation
+```
+
+The command verifies the JAR checksum, checks the TLA+ model, and runs the PDF cancellation tests in Vitest. Use `pnpm run check:pdf-cancellation --tlc-only` to check just the model. The regular `pnpm test` command runs the Vitest suite without Java.
+
+CI requires a completed model check and a passing cancellation suite with no skipped tests. Both desktop jobs also check their reports for `pfpdf-required` and `pending-pdf-cancellation` before release.
+
 ### Run Obsidian Desktop tests
 
 Build the distribution before you start. The desktop runner supports Windows x64 and Linux x64. It uses an isolated profile and test vault under `.test-runtime/`.

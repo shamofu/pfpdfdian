@@ -104,11 +104,32 @@ describe("CI release gates", () => {
 		for (const os of ["Linux", "Windows"]) {
 			const steps = testSteps.filter(step => !step.if || step.if === `runner.os == '${os}'`);
 			expect(steps, os).toHaveLength(1);
+			expect(steps[0].run.trim()).toMatch(/(?:^| )pnpm test:e2e$/);
 			expect(steps[0]["continue-on-error"] ?? false).toBe(false);
 		}
 		const diagnostics = actionStep(jobs.e2e, "actions/upload-artifact");
 		expect(diagnostics.with.name).toContain("${{ matrix.os }}");
 		expect(diagnostics.with.name).toContain("${{ matrix.obsidian }}");
+	});
+
+	it("requires the PDF cancellation model in Ubuntu quality checks and the runtime suite in both unit legs", () => {
+		expect(jobs.quality["runs-on"]).toMatch(/^ubuntu-/);
+		expect(jobs.quality.if).toBeUndefined();
+		const modelGate = jobs.quality.steps.filter(step => step.run?.trim().endsWith("\npnpm run check:pdf-cancellation"));
+		const runtimeGate = jobs.unit.steps.filter(step => step.run === "pnpm test");
+		const desktopGate = jobs.e2e.steps.filter(step => step.run === "node scripts/check-pdf-cancellation.mjs --desktop-report .test-runtime/results/report.json");
+		expect(jobs.unit.if).toBeUndefined();
+		expect(jobs.e2e.if).toBeUndefined();
+		for (const gate of [modelGate, runtimeGate, desktopGate]) {
+			expect(gate).toHaveLength(1);
+			expect(gate[0].if).toBeUndefined();
+			expect(gate[0]["continue-on-error"] ?? false).toBe(false);
+		}
+		expect(modelGate[0]["timeout-minutes"]).toBeGreaterThan(0);
+		const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+		expect(pkg.scripts["check:pdf-cancellation"]).toBe("node scripts/check-pdf-cancellation.mjs");
+		expect(pkg.scripts.test).toBe("vitest run");
+		expect(pkg.scripts["test:e2e"]).toBe("node scripts/e2e/ci.mjs");
 	});
 
 	it("requires every matrix leg and quality checks before calling the release workflow on a tag", () => {

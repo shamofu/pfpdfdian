@@ -59,6 +59,7 @@ export class PfpdfPreviewView extends ItemView {
 	private readonly renderer: PreviewRenderer;
 
 	private controls: PreviewControls | null = null;
+	private pendingBuild: AbortController | null = null;
 	private readonly zoom: Record<PreviewMode, PreviewZoom> = { live: "fit-width", pdf: "fit-width" };
 	private readonly pageStates: Record<PreviewMode, PreviewPageState> = {
 		live: { currentPage: 0, pageCount: 0, effectiveScale: 1 },
@@ -155,6 +156,7 @@ export class PfpdfPreviewView extends ItemView {
 	}
 
 	private showSetup(): void {
+		this.cancelPendingBuild();
 		if (this.liveHost) {
 			this.waitingTarget = this.pinned && this.session.target?.scope === "folder"
 				? this.app.vault.getFolderByPath(this.session.target.path) : this.session.file;
@@ -439,8 +441,25 @@ export class PfpdfPreviewView extends ItemView {
 		this.drawer?.openTab("build-log");
 	}
 
+	private cancelPendingBuild(): void {
+		this.pendingBuild?.abort();
+		this.pendingBuild = null;
+	}
+
+	private syncBuildButton(): void {
+		this.controls?.setBuilding(this.pendingBuild !== null || this.plugin.isPdfBuilding());
+	}
+
 	public async triggerManualPdfBuild(exportPermanent = false): Promise<void> {
-		if (!this.plugin.pfpdf.directory && !await this.plugin.requirePfpdf()) return;
+		if (this.pendingBuild) {
+			this.cancelPendingBuild();
+			this.syncBuildButton();
+			new Notice(t("pfpdf build cancelled.", "pfpdf のビルドをキャンセルしました。"));
+			return;
+		}
+		if (!this.plugin.pfpdf.directory) {
+			if (!await this.plugin.requirePfpdf() || this.pendingBuild) return;
+		}
 		if (this.plugin.isPdfBuilding()) {
 			const cancelled = this.plugin.cancelPdfBuild();
 			if (cancelled) {
@@ -459,7 +478,9 @@ export class PfpdfPreviewView extends ItemView {
 			this.bindFile(target, true);
 		}
 
-		this.controls?.setBuilding(true);
+		const pending = new AbortController();
+		this.pendingBuild = pending;
+		this.syncBuildButton();
 		const buildSourceHash = this.session.latestSourceHash || fnv1aHash(target.path + ":" + Date.now());
 		const buildDocument = this.session.target;
 		let started = false;
@@ -467,8 +488,10 @@ export class PfpdfPreviewView extends ItemView {
 			const result = await this.plugin.buildPdfOnDemand({
 				targetFile: target,
 				exportPermanent,
+				launchSignal: pending.signal,
 				callbacks: {
 					onStart: ({ command, args, cwd }) => {
+						this.pendingBuild = null;
 						started = true;
 						this.drawer?.clearBuildLog();
 						this.drawer?.openTab("build-log");
@@ -492,7 +515,7 @@ export class PfpdfPreviewView extends ItemView {
 				},
 			});
 
-			if (!result) {
+			if (pending.signal.aborted || !result) {
 				return;
 			}
 
@@ -532,13 +555,15 @@ export class PfpdfPreviewView extends ItemView {
 					: t("PDF built successfully.", "PDF をビルドしました。"),
 			);
 		} catch (error) {
+			if (pending.signal.aborted) return;
 			if (!started) this.drawer?.clearBuildLog();
 			const message = t("PDF build failed: {reason}", "PDF のビルドに失敗しました。{reason}", { reason: error instanceof Error ? error.message : String(error) });
 			this.drawer?.appendBuildLog(message + "\n", "failure");
 			this.drawer?.openTab("build-log");
 			new Notice(message);
 		} finally {
-			this.controls?.setBuilding(false);
+			if (this.pendingBuild === pending) this.pendingBuild = null;
+			this.syncBuildButton();
 		}
 	}
 
@@ -559,7 +584,7 @@ export class PfpdfPreviewView extends ItemView {
 			canSetFolder: scope === "folder" || Boolean(this.session.file && getParentFolder(this.session.file.path)),
 			effectiveTemplate: this.session.effectiveTemplate,
 		});
-		this.controls?.setBuilding(this.plugin.isPdfBuilding());
+		this.syncBuildButton();
 		this.controls?.setPageState(this.zoom[this.mode], this.pageStates[this.mode]);
 	}
 
