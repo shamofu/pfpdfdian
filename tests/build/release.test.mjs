@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
+import { parseArgs } from "node:util";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { runtimeFiles } from "../../scripts/e2e/artifact-identity.mjs";
 import { validateRelease } from "../../scripts/validate-release.mjs";
+import { tokenizeCommandLine } from "../../src/pdf/cliOptions";
 
 const tag = "1.0.0";
 const manifest = { id: "pfpdfdian", version: tag, minAppVersion: "1.15.0", description: "Preview Markdown." };
@@ -74,6 +77,7 @@ describe("CI release gates", () => {
 	const { jobs } = parse(readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8"));
 	const release = parse(readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8"));
 	const actionStep = (job, action) => job.steps.find(step => step.uses?.startsWith(action + "@"));
+	const testedFiles = runtimeFiles.map(file => `dist/${file}`).sort();
 
 	it("runs unit and desktop tests on Ubuntu and Windows, including the minimum Obsidian version on each", () => {
 		const plugin = JSON.parse(readFileSync(new URL("../../manifest.json", import.meta.url), "utf8"));
@@ -135,6 +139,37 @@ describe("CI release gates", () => {
 		for (const job of [release.jobs.reproduce, release.jobs.publish, release.jobs.verify]) {
 			expect(actionStep(job, "actions/download-artifact")?.with.name).toBe("${{ inputs.candidate-name }}");
 		}
+		for (const job of [jobs.e2e, release.jobs.publish]) {
+			expect(actionStep(job, "actions/download-artifact")?.with.path).toMatch(/^dist\/?$/);
+		}
+	});
+
+	it("attests exactly the files tested by desktop E2E", () => {
+		const subjects = release.jobs.publish.steps
+			.filter(step => step.uses?.startsWith("actions/attest@"))
+			.flatMap(step => step.with["subject-path"].split(/\r?\n/))
+			.map(path => path.trim())
+			.filter(Boolean);
+		expect(subjects.sort()).toEqual(testedFiles);
+	});
+
+	it("publishes exactly the files tested by desktop E2E", () => {
+		const commands = release.jobs.publish.steps
+			.flatMap(step => step.run?.replace(/\\\r?\n/g, "").split(/\r?\n/) ?? [])
+			.filter(line => /^\s*gh\s+release\s+create\s/.test(line));
+		expect(commands).toHaveLength(1);
+		const { positionals: [releaseTag, ...files] } = parseArgs({
+			args: tokenizeCommandLine(commands[0]).slice(3),
+			allowPositionals: true,
+			options: {
+				repo: { type: "string" },
+				title: { type: "string" },
+				"verify-tag": { type: "boolean" },
+				"generate-notes": { type: "boolean" },
+			},
+		});
+		expect(releaseTag).toBe("$GITHUB_REF_NAME");
+		expect(files.sort()).toEqual(testedFiles);
 	});
 
 	it("runs the strict Obsidian scanner after downloading the candidate to dist", () => {
